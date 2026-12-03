@@ -740,9 +740,8 @@ if [ "$COMPANY_EXISTED" -eq 0 ]; then
   mkdir -p "${CO_DIR}/settings" "${CO_DIR}/data" "${CO_DIR}/knowledge" \
            "${CO_DIR}/skills" "${CO_DIR}/workers" "${CO_DIR}/policies" \
            "${CO_DIR}/projects" "${CO_DIR}/people" "${CO_DIR}/workspace"
-  printf '# HQ workspace mirror — sessions are gitignored, index.jsonl is committed\nsessions/\n' \
+  printf '# HQ workspace mirror — sessions are gitignored\nsessions/\n' \
     > "${CO_DIR}/workspace/.gitignore"
-  : > "${CO_DIR}/workspace/index.jsonl"
   # cloud: false is the local default. /designate-team flips it to true; this
   # engine never does, because that is a cloud provisioning action.
   printf 'slug: %s\nname: "%s"\ncloud: false\n' "$CLIENT" "$CLIENT_NAME" > "${CO_DIR}/company.yaml"

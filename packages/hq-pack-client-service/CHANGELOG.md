@@ -8,6 +8,15 @@ something is unproven, this file says so.
 
 ---
 
+## Unreleased
+
+- `new-client.sh` no longer creates an empty `workspace/index.jsonl` in a new
+  client company. HQ no longer writes or reads that file. The
+  `workspace/.gitignore` it writes is unchanged apart from its header line.
+
+Verified: `new-client-verify.sh` (two new checks on the scaffolded
+`workspace/` folder).
+
 ## 0.2.0 (2026-10-09)
 
 Multi-company sessions. A firm session can now hold the client it is serving,
