@@ -205,6 +205,8 @@ assert_exists "clients/acme/engagement.md exists in the firm" "$(ENG "$ROOT1" "$
 assert_exists "the acme company scaffold exists" "$(CODIR "$ROOT1" acme)/company.yaml"
 assert_exists "  ... with a board.json" "$(CODIR "$ROOT1" acme)/board.json"
 assert_exists "  ... with knowledge/" "$(CODIR "$ROOT1" acme)/knowledge/README.md"
+assert_exists "  ... with a workspace/.gitignore" "$(CODIR "$ROOT1" acme)/workspace/.gitignore"
+assert_absent "  ... and no workspace/index.jsonl" "$(CODIR "$ROOT1" acme)/workspace/index.jsonl"
 assert_exists "handover-checklist.md is staged in the client company" "$(CODIR "$ROOT1" acme)/handover-checklist.md"
 assert_eq "the client company is registered in companies/manifest.yaml" "Acme Fixture Inc" \
   "$(yq -r '.companies.acme.name' "${ROOT1}/companies/manifest.yaml")"
