@@ -48,6 +48,12 @@
       "rule": "pii/email",
       "pattern": "compatible; Bytespider; spider-feedback@bytedance\\.com",
       "reason": "Public contact address inside ByteDance's published crawler user-agent string."
+    },
+    {
+      "path": "packages/hq-pack-feature-map/package.json",
+      "rule": "ref/repo-or-pr",
+      "pattern": "https://github\\.com/indigoai-u[s]/hq-packages\\.git",
+      "reason": "Public repository URL required by tests/manifest-integrity.test.sh for npm trusted publishing."
     }
   ]
 }

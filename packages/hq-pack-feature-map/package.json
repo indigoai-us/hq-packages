@@ -1,0 +1,29 @@
+{
+  "name": "@indigoai-us/hq-pack-feature-map",
+  "version": "0.1.0",
+  "description": "HQ content pack: company-agnostic product feature map, governs index, check recorder, policy linker, and interactive Health-layer graph view",
+  "files": [
+    "knowledge",
+    "skills",
+    "package.yaml",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/indigoai-us/hq-packages.git",
+    "directory": "packages/hq-pack-feature-map"
+  },
+  "keywords": [
+    "hq",
+    "hq-pack",
+    "feature-map",
+    "product-map",
+    "governs-index",
+    "health-layer"
+  ],
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  }
+}
