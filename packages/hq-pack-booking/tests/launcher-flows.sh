@@ -5,10 +5,11 @@
 #
 # - owner and agent commands run against a local dev instance of the app
 #   (`hq-booking.sh dev` on a free port, started and stopped here);
-# - deploy runs against tests/fixtures/fake-deploy-api.mjs through the /deploy
-#   skill's helper scripts: the real ones when this pack sits inside an HQ tree
-#   with jq installed, otherwise the stand-ins in tests/fixtures/deploy-scripts/.
-#   identity-resolve.sh is always the stand-in (no sign-in is touched).
+# - deploy runs against tests/fixtures/fake-deploy-api.mjs. hq-deploy calls go
+#   through `hq deploy` (the stub runs tests/fixtures/fake-hq-deploy.mjs); the
+#   /deploy skill's helper scripts are the real ones when this pack sits inside
+#   an HQ tree with jq installed, otherwise the stand-ins in
+#   tests/fixtures/deploy-scripts/. No sign-in is touched.
 
 DEV_PID=""
 API_PID=""
@@ -107,18 +108,24 @@ mkdir -p "$scripts_dst"
 real_scripts=""
 d="$pack"
 while [ "$d" != "/" ]; do
-  [ -f "$d/.claude/skills/deploy/scripts/deploy-api-request.sh" ] && { real_scripts="$d/.claude/skills/deploy/scripts"; break; }
+  [ -f "$d/.claude/skills/deploy/scripts/guardrails-check.sh" ] && { real_scripts="$d/.claude/skills/deploy/scripts"; break; }
   d="$(dirname "$d")"
 done
+# Only the helpers a fresh hq-core install ships (no deploy-api-request.sh,
+# list-apps.sh or site-events.sh, removed in hq-core US-033).
 if [ -n "$real_scripts" ] && command -v jq >/dev/null 2>&1 && [ "${BOOKING_TEST_STUB_DEPLOY:-}" != "1" ]; then
-  for s in deploy-api-request.sh guardrails-check.sh resolve-deploy-api.sh password-helper.sh; do cp "$real_scripts/$s" "$scripts_dst/$s"; done
+  for s in guardrails-check.sh resolve-deploy-api.sh password-helper.sh; do cp "$real_scripts/$s" "$scripts_dst/$s"; done
   printf 'note deploy uses the real /deploy helper scripts from %s\n' "$real_scripts"
 else
-  for s in deploy-api-request.sh guardrails-check.sh resolve-deploy-api.sh password-helper.sh; do cp "$here/fixtures/deploy-scripts/$s" "$scripts_dst/$s"; done
+  for s in guardrails-check.sh resolve-deploy-api.sh password-helper.sh; do cp "$here/fixtures/deploy-scripts/$s" "$scripts_dst/$s"; done
   printf 'note deploy uses the stand-in helper scripts\n'
 fi
-cp "$here/fixtures/deploy-scripts/identity-resolve.sh" "$scripts_dst/identity-resolve.sh"
 chmod +x "$scripts_dst"/*.sh
+for s in deploy-api-request.sh list-apps.sh site-events.sh; do
+  [ ! -e "$scripts_dst/$s" ] && ok "fake HQ has no $s, like a fresh install" || bad "fake HQ has no $s, like a fresh install"
+done
+export TEST_HQ_ARGV_LOG="$tmp/hq-argv.log"
+: >"$TEST_HQ_ARGV_LOG"
 node "$here/fixtures/fake-deploy-api.mjs" "$tmp/api.port" "$tmp/api.log" &
 API_PID=$!
 for _ in $(seq 1 50); do [ -s "$tmp/api.port" ] && break; sleep 0.1; done
@@ -128,7 +135,10 @@ export HQ_DEPLOY_API="http://127.0.0.1:$(cat "$tmp/api.port")" HQ_DEPLOY_DOMAIN=
 dep() { HOME="$tmp/home" run "$@"; }
 reqs() { node -e 'console.log(require("fs").readFileSync(process.argv[1],"utf8").trim().split("\n").filter(Boolean).map(l=>{const e=JSON.parse(l);return e.method+" "+e.path.replace(/app_\d+/,":id")}).join(","))' "$dlog"; }
 
+TEST_HQ_VERSION=5.345.300 dep 2 "deploy with an hq-cli older than the floor" bash "$L" deploy --accept-database-billing && has "hq-cli-too-old" '"error":"hq-cli-too-old"'
+[ ! -s "$dlog" ] && ok "nothing sent with an old hq-cli" || bad "nothing sent with an old hq-cli" "$(reqs)"
 TEST_IDENTITY=login_required dep 1 "deploy when signed out" bash "$L" deploy --accept-database-billing && has "login-required" '"error":"login-required"'
+: >"$dlog"
 dep 1 "deploy without accepting database billing stops" bash "$L" deploy
 has "database terms in plain words" 'costs $10 a month' && has "billing error code" '"error":"database-billing-ack-required"'
 [ "$(reqs)" = "GET /api/apps" ] && ok "nothing created before the billing answer" || bad "nothing created before the billing answer" "$(reqs)"
@@ -144,6 +154,9 @@ grep -q '"mode":"password"' "$dlog" && ok "password gate set before the upload" 
 node -e 'const l=require("fs").readFileSync(process.argv[1],"utf8").trim().split("\n").map(JSON.parse);process.exit(l.every(e=>e.auth&&e.org==="acme")?0:1)' "$dlog" && ok "every request is signed in and scoped to acme" || bad "every request is signed in and scoped to acme"
 [ -f "$acme/deploy.json" ] && grep -q '"url": "https://booking-acme.invalid"' "$acme/deploy.json" && ok "deploy.json records the URL" || bad "deploy.json records the URL"
 grep -q '"booking-acme"' "$tmp/home/.hq/deploy-passwords.json" 2>/dev/null && ok "password saved for the deploy skill" || bad "password saved for the deploy skill"
+grep -q '"password-gate"' "$TEST_HQ_ARGV_LOG" && ok "password gate set through hq deploy password-gate" || bad "password gate set through hq deploy password-gate" "$(cat "$TEST_HQ_ARGV_LOG")"
+[ -n "$PW" ] && ! grep -qF -- "$PW" "$TEST_HQ_ARGV_LOG" && ok "the password never goes on the hq command line" || bad "the password never goes on the hq command line"
+node -e 'const l=require("fs").readFileSync(process.argv[1],"utf8").trim().split("\n").map(JSON.parse);process.exit(l.length>0&&l.every(a=>{const i=a.indexOf("--company");return i>0&&a[i+1]==="acme"&&!a.includes("--personal")})?0:1)' "$TEST_HQ_ARGV_LOG" && ok "every hq deploy call is scoped to --company acme" || bad "every hq deploy call is scoped to --company acme" "$(cat "$TEST_HQ_ARGV_LOG")"
 : >"$dlog"
 dep 0 "redeploy" bash "$L" deploy
 has "redeploy keeps the password" 'existing password was kept' && hasnt "no new password" '"password":"'
@@ -151,6 +164,10 @@ has "redeploy keeps the password" 'existing password was kept' && hasnt "no new 
 : >"$dlog"
 dep 0 "deploy --access public" bash "$L" deploy --access public && has "public warning" '"warning":"The pages are public'
 grep -q '"mode":"public"' "$dlog" && ok "public access set" || bad "public access set"
+: >"$dlog"
+dep 0 "deploy --access company" bash "$L" deploy --access company
+grep -q '"mode":"company"' "$dlog" && ok "company access set through hq deploy access" || bad "company access set through hq deploy access" "$(cat "$dlog")"
+[ "$(reqs)" = "GET /api/apps,GET /api/apps/:id,PUT /api/apps/:id/access-policy,POST /api/apps/:id/deploy" ] && ok "company gate before the upload" || bad "company gate before the upload" "$(reqs)"
 dep 2 "deploy --password with public access" bash "$L" deploy --access public --password longenough
 dep 2 "deploy with a short password" bash "$L" deploy --password short
 dep 1 "deploy --company other" bash "$L" deploy --company other && has "deploy other-company" '"error":"other-company"'

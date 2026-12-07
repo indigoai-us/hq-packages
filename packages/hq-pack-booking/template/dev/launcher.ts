@@ -7,7 +7,7 @@
 //   launcher.ts hosts      list|add|remove --file F --company C [...]
 //   launcher.ts owner      <sub> --deploy-json J [--url U] ...   (owner key in $BOOKING_OWNER_KEY)
 //   launcher.ts agent      <sub> --base URL --key-env NAME ...
-//   launcher.ts deploy     --company C --root R --file F --stage S --build-meta M --deploy-json J --scripts D ...
+//   launcher.ts deploy     --company C --root R --file F --stage S --build-meta M --deploy-json J ...
 //   launcher.ts dev-serve  --config F [--port N]       (owner key in $BOOKING_OWNER_KEY)
 //
 // Secrets: the owner key is generated here, piped to `hq secrets set
@@ -17,7 +17,9 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { isMap, isSeq, parseDocument, type Document } from "yaml";
 import { checkBookingYaml, type BookingConfig } from "../shared/config.ts";
 
@@ -689,6 +691,31 @@ function lastJson(text: string): Json | null {
   }
 }
 
+// The /deploy skill's helper scripts that booking deploy still runs. Paths are
+// relative to the HQ root; tests/core-script-references.test.sh checks each one
+// against hq-core. Every hq-deploy API call goes through the hq CLI
+// (`hq deploy ...`), the supported path since hq-core US-033 removed the
+// /deploy skill's raw API helper scripts.
+const DEPLOY_HELPERS = [
+  ".claude/skills/deploy/scripts/resolve-deploy-api.sh",
+  ".claude/skills/deploy/scripts/guardrails-check.sh",
+  ".claude/skills/deploy/scripts/password-helper.sh",
+] as const;
+// First hq-cli with every `hq deploy` subcommand used below; /deploy floors at the same version.
+const HQ_CLI_FLOOR = "5.345.311";
+
+function versionAtLeast(found: string, floor: string): boolean {
+  const a = found.split(".").map((p) => Number.parseInt(p, 10));
+  const b = floor.split(".").map((p) => Number.parseInt(p, 10));
+  for (let i = 0; i < b.length; i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    const xn = Number.isFinite(x) ? x : 0;
+    if (xn !== y) return xn > y;
+  }
+  return true;
+}
+
 async function cmdDeploy(fl: Flags): Promise<Json> {
   const company = need(fl, "company");
   const root = need(fl, "root");
@@ -696,7 +723,6 @@ async function cmdDeploy(fl: Flags): Promise<Json> {
   const stageDir = need(fl, "stage");
   const metaPath = need(fl, "build-meta");
   const deployJson = need(fl, "deploy-json");
-  const scripts = need(fl, "scripts");
   const access = str(fl, "access") ?? "password";
   if (!["password", "company", "public"].includes(access)) fail(2, "usage", "--access must be password, company or public.");
   const givenPw = str(fl, "password");
@@ -714,59 +740,67 @@ async function cmdDeploy(fl: Flags): Promise<Json> {
   if (!existsSync(`${stageDir}/dist/index.html`)) fail(1, "no-pages", "The build has no booking pages (dist/index.html). Run build again.");
 
   const appName = cfg.prototype.appName ?? `booking-${company}`;
-  const tools = ["identity-resolve.sh", "deploy-api-request.sh", "resolve-deploy-api.sh", "guardrails-check.sh", "password-helper.sh"];
-  for (const t of tools) if (!existsSync(`${scripts}/${t}`)) fail(2, "deploy-skill-missing", `The /deploy skill's ${t} was not found in ${scripts}. Update HQ (/update-hq) and try again.`);
-  const sh = (t: string) => `${scripts}/${t}`;
+  const helperPath = (t: string): string => {
+    const p = DEPLOY_HELPERS.find((h) => h.endsWith(`/${t}`));
+    if (!p) throw new Error(`unknown deploy helper ${t}`);
+    return `${root}/${p}`;
+  };
+  for (const p of DEPLOY_HELPERS) if (!existsSync(`${root}/${p}`)) fail(2, "deploy-skill-missing", `The /deploy skill's ${p} was not found. Update HQ (/update-hq) and try again.`);
+  const sh = helperPath;
+
+  const cli = run("hq", ["--version"], { cwd: root });
+  if (cli.status === 127) fail(2, "hq-cli-missing", "The hq CLI was not found. Install it (npm install -g @indigoai-us/hq-cli), sign in with hq login, then deploy again.");
+  const cliVersion = /\d+\.\d+\.\d+/.exec(cli.stdout)?.[0] ?? "";
+  if (!cliVersion || !versionAtLeast(cliVersion, HQ_CLI_FLOOR)) {
+    fail(2, "hq-cli-too-old", `Booking deploy needs hq-cli ${HQ_CLI_FLOOR} or newer (found ${cliVersion || "unknown"}). Run npm install -g @indigoai-us/hq-cli@latest, then deploy again.`);
+  }
 
   const api = run("bash", [sh("resolve-deploy-api.sh")], { cwd: root }).stdout.trim();
   if (!api) fail(2, "no-deploy-api", "Could not work out the hq-deploy address.");
-  const ident = lastJson(run("bash", [sh("identity-resolve.sh")], { cwd: root }).stdout);
-  if (!ident || ident.status !== "ok" || typeof ident.jwt !== "string") {
-    fail(1, "login-required", "Sign in to HQ first (/hq-login), then deploy again.", { reason: ident?.reason ?? ident?.status ?? "unknown" });
-  }
-  const jwt = ident.jwt as string;
-  const idToken = typeof ident.id_token === "string" ? ident.id_token : "";
 
   const guard = lastJson(run("bash", [sh("guardrails-check.sh"), `${stageDir}/dist`, `${stageDir}/api`], { cwd: stageDir }).stdout);
   if (!guard || guard.pass !== true) fail(1, "guardrails", `The build did not pass the deploy checks (${String(guard?.reason ?? "no answer")}).`, { maxFiles: MAX_FILES });
   const tarball = String(guard.tarball_path);
 
+  // One `hq deploy` call per step. The CLI signs in itself, sends X-Org-Slug for
+  // --company and checks each response; HQ_DEPLOY_API_URL points it at the same
+  // hq-deploy address /deploy uses.
   const requests: string[] = [];
-  const req = (stage: string, method: string, path: string, extra: string[], expect?: string): Json => {
-    requests.push(`${method} ${path}`);
-    const args = [sh("deploy-api-request.sh"), "--stage", stage, "--org", company, "--scope", "company", "--header", `X-Org-Slug: ${company}`, "--method", method, "--url", `${api}${path}`, ...extra, ...(expect ? ["--expect", expect] : [])];
-    const r = run("bash", args, { cwd: root, env: { HQ_DEPLOY_JWT: jwt } });
+  const hqDeploy = (stage: string, args: string[]): Json => {
+    requests.push(stage);
+    const r = run("hq", ["deploy", ...args, "--company", company, "--json"], { cwd: root, env: { HQ_DEPLOY_API_URL: api } });
     if (r.status !== 0) {
-      const diag = r.stderr.split("\n").filter((l) => l.startsWith("[deploy]")).pop() ?? "";
-      const code = /api_code=(\S+)/.exec(diag)?.[1] ?? "request-failed";
-      if (code === "DATABASE_BILLING_ACK_REQUIRED") fail(1, "database-billing-ack-required", `${DB_TERMS} Run deploy again with --accept-database-billing to agree.`);
+      const diag = r.stderr.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
+      if (r.status === 127) fail(2, "hq-cli-missing", "The hq CLI was not found. Install it and sign in with hq login, then deploy again.");
+      if (/hq login/i.test(diag)) fail(1, "login-required", "Sign in to HQ first (/hq-login), then deploy again.", { reason: diag });
+      if (/database billing/i.test(diag)) fail(1, "database-billing-ack-required", `${DB_TERMS} Run deploy again with --accept-database-billing to agree.`);
       fail(1, "deploy-failed", `hq-deploy refused the ${stage} step.`, { diagnostic: diag, requests });
     }
-    try {
-      return JSON.parse(r.stdout || "{}") as Json;
-    } catch {
-      return {};
-    }
+    const out = lastJson(r.stdout);
+    if (!out) fail(1, "deploy-failed", `hq deploy gave no answer for the ${stage} step.`, { requests });
+    return out;
   };
-  const json = (body: unknown) => ["--header", "Content-Type: application/json", "--data", JSON.stringify(body)];
 
   try {
-    const apps = (req("app-list", "GET", "/api/apps", [], '.apps | type == "array"').apps ?? []) as Json[];
+    const listed = hqDeploy("app-list", ["list"]);
+    if (!Array.isArray(listed.apps)) fail(1, "deploy-failed", "hq deploy list returned no apps list, so nothing was changed.", { requests });
+    const apps = listed.apps as Json[];
     let app = apps.find((a) => a.name === appName) ?? null;
     const exempt = (process.env.HQ_DB_BILLING_EXEMPT_ORGS ?? "indigo").split(",").map((s) => s.trim()).includes(company);
     const accepted = fl.f.has("accept-database-billing");
     if (!app && !exempt && !accepted) {
       fail(1, "database-billing-ack-required", `${DB_TERMS} HQ Booking needs the database. Run deploy again with --accept-database-billing to agree.`, { terms: DB_TERMS });
     }
-    if (!app) app = req("app-creation", "POST", "/api/apps", json({ name: appName, type: "app" }), '(.id | type == "string" and length > 0)');
+    if (!app) app = hqDeploy("app-creation", ["create", appName, "--type", "app"]);
+    if (typeof app.id !== "string" || !app.id) fail(1, "deploy-failed", "hq-deploy returned no app id.", { requests });
     const appId = String(app.id);
-    const appJson = req("app-read", "GET", `/api/apps/${encodeURIComponent(appId)}`, [], 'type == "object"');
+    const appJson = hqDeploy("app-read", ["app-info", appId]);
     const subdomain = String(appJson.subdomain ?? app.subdomain ?? appName);
     const hasDb = appJson.database === true;
     let dbAck = false;
     if (!hasDb) {
       if (!exempt && !accepted) fail(1, "database-billing-ack-required", `${DB_TERMS} Run deploy again with --accept-database-billing to agree.`, { terms: DB_TERMS });
-      req("db-enable", "PATCH", `/api/apps/${encodeURIComponent(appId)}`, json({ database: true, databaseBillingAcknowledged: true }));
+      hqDeploy("db-enable", ["enable-database", appId, "--acknowledge-database-billing"]);
       dbAck = true;
     }
 
@@ -777,25 +811,26 @@ async function cmdDeploy(fl: Flags): Promise<Json> {
       if (givenPw !== undefined || current !== "password") {
         password = givenPw ?? run("bash", [sh("password-helper.sh"), "gen"], { cwd: root }).stdout.trim();
         if (password.length < 8) fail(1, "password-failed", "Could not make a password for the booking app.");
-        req("access-mode-password", "POST", `/api/apps/${encodeURIComponent(appId)}/access-mode`, json({ mode: "password", password }));
+        // The password goes to the CLI in a private temp file, never on its command line.
+        const pwDir = mkdtempSync(join(tmpdir(), "hq-booking-pw-"));
+        try {
+          const pwFile = join(pwDir, "password");
+          writeFileSync(pwFile, password, { mode: 0o600 });
+          hqDeploy("access-mode-password", ["password-gate", appId, "--password-file", pwFile]);
+        } finally {
+          rmSync(pwDir, { recursive: true, force: true });
+        }
         run("bash", [sh("password-helper.sh"), "persist", subdomain, password, "hq-booking-sandbox"], { cwd: root });
       }
     } else if (access === "company") {
-      const vault = process.env.VAULT_API_URL ?? "https://4nfy67z28h.execute-api.us-east-1.amazonaws.com";
-      let companyUid = "";
-      try {
-        const r = await fetch(`${vault}/entity/by-slug/company/${encodeURIComponent(company)}`, { headers: { authorization: `Bearer ${idToken || jwt}` }, signal: AbortSignal.timeout(15_000) });
-        companyUid = r.ok ? String(((await r.json()) as { entity?: { uid?: string } }).entity?.uid ?? "") : "";
-      } catch {
-        companyUid = "";
-      }
-      if (!companyUid) fail(1, "company-gate-failed", `Could not look up ${company} to set company-only access, so nothing was uploaded. Sign in again (/hq-login) or deploy with --access password.`);
-      req("access-policy-company", "PUT", `/api/apps/${encodeURIComponent(appId)}/access-policy`, [...(idToken ? ["--header", `X-HQ-Pro-Authorization: Bearer ${idToken}`] : []), ...json({ mode: "company", companyUid, users: [], groups: [] })]);
+      // hq deploy access looks up the company id itself. --yes: the user chose this gate.
+      hqDeploy("access-policy-company", ["access", appId, "--mode", "company", "--yes"]);
     } else if (current !== "public") {
-      req("access-mode-public", "POST", `/api/apps/${encodeURIComponent(appId)}/access-mode`, json({ mode: "public" }));
+      hqDeploy("access-mode-public", ["access", appId, "--mode", "public", "--yes"]);
     }
 
-    const dep = req("app-deploy", "POST", `/api/apps/${encodeURIComponent(appId)}/deploy`, ["--form-string", "type=app", ...(dbAck || hasDb ? ["--form-string", "database_billing_acknowledged=true"] : []), "--form-file", `file=${tarball}`], '(.deployId | type == "string" and length > 0) and (.statusUrl | type == "string" and length > 0)');
+    const dep = hqDeploy("app-deploy", ["upload-app", appId, tarball, ...(dbAck || hasDb ? ["--acknowledge-database-billing"] : [])]);
+    if (typeof dep.deployId !== "string" || !dep.deployId || typeof dep.statusUrl !== "string" || !dep.statusUrl) fail(1, "deploy-failed", "The app upload returned no deploy receipt; check hq deploy history.", { requests });
     const url = `https://${subdomain}.${process.env.HQ_DEPLOY_DOMAIN ?? "indigo-hq.com"}`;
     let gate: number | null = null;
     try {

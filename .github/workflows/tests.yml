@@ -29,6 +29,10 @@ jobs:
         run: bash tests/hq-anywhere-runtime-flag.test.sh
       - name: HQ Anywhere plugin and Codex shim parity
         run: bash tests/hq-anywhere-shim-parity.test.sh
+      # A pack that calls an hq-core script hq-core has removed works on old
+      # installs with a leftover copy and breaks on every fresh install.
+      - name: Core script references exist in hq-core
+        run: bash tests/core-script-references.test.sh
       # hq-pack-booking runs its TypeScript with Node's built-in type stripping
       # (Node 22.6+), so pin a Node version rather than relying on the image.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0

@@ -1,6 +1,7 @@
 // A stand-in for the hq-deploy control plane, for tests of `hq-booking.sh deploy`.
-// Implements the app routes the deploy skill's helper scripts call and logs each
-// request (one JSON line per request) so the test can check the sequence.
+// Implements the app routes that `hq deploy` (tests/fixtures/fake-hq-deploy.mjs
+// stands in for it) calls, and logs each request (one JSON line per request) so
+// the test can check the sequence.
 //
 //   node fake-deploy-api.mjs <port-file> <log-file>
 //
@@ -88,7 +89,7 @@ const server = createServer((req, res) => {
       if (!entry.form?.type || !entry.form.file) return send(res, 400, { error: { code: "VALIDATION", message: "type=app and file required" } });
       if (!app.database) return send(res, 409, { error: { code: "DATABASE_BILLING_ACK_REQUIRED", message: "terms" } });
       const deployId = `dep_${++n}`;
-      return send(res, 202, { deployId, statusUrl: `/api/deploys/${deployId}` });
+      return send(res, 200, { appId: app.id, deployId, version: n, status: "queued", statusUrl: `/api/apps/${app.id}/deploys/${deployId}/status` });
     }
     return send(res, 404, { error: { code: "NOT_FOUND", message: "no route" } });
   });
