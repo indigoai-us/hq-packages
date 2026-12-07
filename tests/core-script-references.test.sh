@@ -57,6 +57,16 @@ printf '#!/bin/sh\n' >"$r/packages/hq-pack-x/skills/x/scripts/helper.sh"
 printf 'bash core/scripts/x-tool.sh\nbash .claude/skills/x/scripts/helper.sh\n' >"$r/packages/hq-pack-x/skills/x/SKILL.md"
 expect 0 "scripts that a pack in the repo installs pass" "$r"
 
+r="$(fixture sentence)"
+printf 'Run core/scripts/gone.sh.\nIt called deploy-api-request.sh.\n' >"$r/packages/hq-pack-x/README.md"
+expect 1 "a path or retired name at the end of a sentence is still checked" "$r"
+n_fail="$(printf '%s\n' "$out" | grep -c '^FAIL')"
+[ "$n_fail" -eq 2 ] && ok "both sentence-final references are reported" || bad "both sentence-final references are reported" "$out"
+
+r="$(fixture bounded)"
+printf 'cat core/scripts/settings.json\nls repos/public/hq-core/scripts/gone.sh mycore/scripts/gone.sh\n' >"$r/packages/hq-pack-x/scripts/run.sh"
+expect 0 "only whole core/scripts/... paths with a script extension count" "$r"
+
 r="$(fixture changelog)"
 printf -- '- Stopped calling .claude/skills/deploy/scripts/deploy-api-request.sh.\n' >"$r/packages/hq-pack-x/CHANGELOG.md"
 expect 0 "CHANGELOG.md history is not checked" "$r"

@@ -16,6 +16,10 @@
 #   2. Bare names of core scripts hq-core has retired (RETIRED below), which a
 #      pack might join onto a folder at run time where rule 1 cannot see it.
 #
+# Limits: paths built from variables ("$HQ/core/scripts/$tool"), names without
+# an extension, and copies under .agents/ or .codex/ are not seen. When hq-core
+# retires another helper, add its name to RETIRED.
+#
 # Usage:
 #   check-core-script-refs.sh [--core-list FILE] [--allow FILE] [REPO_ROOT]
 #
@@ -37,7 +41,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --core-list) core_list="${2:-}"; shift 2 ;;
     --allow) allow="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) root="$1"; shift ;;
   esac
@@ -53,7 +57,15 @@ if [ -z "$core_list" ]; then
   repo="${HQ_CORE_REPO:-https://github.com/indigoai-us/hq-core}"
   ref_args=()
   [ -n "${HQ_CORE_REF:-}" ] && ref_args=(--branch "$HQ_CORE_REF")
-  if ! git clone --quiet --depth 1 --filter=blob:none --no-checkout "${ref_args[@]+"${ref_args[@]}"}" "$repo" "$work/hq-core" 2>"$work/clone.err"; then
+  cloned=0
+  for _ in 1 2; do
+    rm -rf "$work/hq-core"
+    if git clone --quiet --depth 1 --filter=blob:none --no-checkout "${ref_args[@]+"${ref_args[@]}"}" "$repo" "$work/hq-core" 2>"$work/clone.err"; then
+      cloned=1
+      break
+    fi
+  done
+  if [ "$cloned" -ne 1 ]; then
     echo "could not clone $repo to list hq-core's files:" >&2
     cat "$work/clone.err" >&2
     exit 2
@@ -80,13 +92,20 @@ dirs=()
 for d in packages plugins; do [ -d "$root/$d" ] && dirs+=("$d"); done
 [ ${#dirs[@]} -gt 0 ] || { echo "no packages/ or plugins/ under $root" >&2; exit 2; }
 
+# Bounded on both sides: hq-core/scripts/x.sh or mycore/scripts/x.sh is not
+# core/scripts/x.sh, and settings.json is not settings.js.
 path_re='(\.claude/skills/[A-Za-z0-9_.-]+/scripts|core/scripts)/[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.(sh|py|mjs|cjs|js|ts)'
 retired_re="$(printf '%s|' "${RETIRED[@]}" | sed -e 's/|$//' -e 's/\./\\./g')"
 
-( cd "$root" && grep -rnoIE "$path_re" "${dirs[@]}" --exclude=CHANGELOG.md --exclude-dir=node_modules --exclude-dir=.git ) \
-  | sed -E 's#^([^:]+):([0-9]+):#\1 \2 #' >"$work/paths.txt"
-( cd "$root" && grep -rnoIE "(^|[^A-Za-z0-9_.-])($retired_re)([^A-Za-z0-9_.-]|$)" "${dirs[@]}" --exclude=CHANGELOG.md --exclude-dir=node_modules --exclude-dir=.git ) \
-  | sed -E 's#^([^:]+):([0-9]+):[^A-Za-z0-9_.-]?([A-Za-z0-9_.-]+).*#\1 \2 \3#' >"$work/retired.txt"
+scan() { # ERE -> "file:line:match" lines; grep errors (exit > 1) fail the check
+  ( cd "$root" && grep -rnoIE "$1" "${dirs[@]}" --exclude=CHANGELOG.md --exclude-dir=node_modules --exclude-dir=.git )
+  local rc=$?
+  [ "$rc" -le 1 ] || { echo "grep failed (exit $rc) while scanning $root" >&2; exit 2; }
+}
+scan "(^|[^A-Za-z0-9_.-])${path_re}([^A-Za-z0-9_]|$)" >"$work/paths.raw" || exit 2
+sed -E "s#^([^:]+):([0-9]+):[^A-Za-z0-9_.-]?(${path_re}).*#\\1 \\2 \\3#" "$work/paths.raw" >"$work/paths.txt"
+scan "(^|[^A-Za-z0-9_.-])($retired_re)([^A-Za-z0-9_-]|$)" >"$work/retired.raw" || exit 2
+sed -E 's#^([^:]+):([0-9]+):[^A-Za-z0-9_.-]?([A-Za-z0-9_.-]+).*#\1 \2 \3#' "$work/retired.raw" >"$work/retired.txt"
 
 failures=0
 checked=0

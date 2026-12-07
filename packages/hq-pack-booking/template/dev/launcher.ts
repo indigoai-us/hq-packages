@@ -697,12 +697,25 @@ function lastJson(text: string): Json | null {
 // (`hq deploy ...`), the supported path since hq-core US-033 removed the
 // /deploy skill's raw API helper scripts.
 const DEPLOY_HELPERS = [
+  ".claude/skills/deploy/scripts/identity-resolve.sh",
   ".claude/skills/deploy/scripts/resolve-deploy-api.sh",
   ".claude/skills/deploy/scripts/guardrails-check.sh",
   ".claude/skills/deploy/scripts/password-helper.sh",
 ] as const;
 // First hq-cli with every `hq deploy` subcommand used below; /deploy floors at the same version.
 const HQ_CLI_FLOOR = "5.345.311";
+
+// `hq deploy --json` prints one JSON document, pretty-printed by some
+// subcommands (list, access). Read the whole of stdout, then fall back to the
+// last JSON line.
+function cliJson(stdout: string): Json | null {
+  try {
+    const v = JSON.parse(stdout.trim()) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : null;
+  } catch {
+    return lastJson(stdout);
+  }
+}
 
 function versionAtLeast(found: string, floor: string): boolean {
   const a = found.split(".").map((p) => Number.parseInt(p, 10));
@@ -750,6 +763,7 @@ async function cmdDeploy(fl: Flags): Promise<Json> {
 
   const cli = run("hq", ["--version"], { cwd: root });
   if (cli.status === 127) fail(2, "hq-cli-missing", "The hq CLI was not found. Install it (npm install -g @indigoai-us/hq-cli), sign in with hq login, then deploy again.");
+  if (cli.status !== 0) fail(2, "hq-cli-failed", "hq --version failed, so the hq CLI could not be checked. Run hq --version to see why.");
   const cliVersion = /\d+\.\d+\.\d+/.exec(cli.stdout)?.[0] ?? "";
   if (!cliVersion || !versionAtLeast(cliVersion, HQ_CLI_FLOOR)) {
     fail(2, "hq-cli-too-old", `Booking deploy needs hq-cli ${HQ_CLI_FLOOR} or newer (found ${cliVersion || "unknown"}). Run npm install -g @indigoai-us/hq-cli@latest, then deploy again.`);
@@ -757,6 +771,12 @@ async function cmdDeploy(fl: Flags): Promise<Json> {
 
   const api = run("bash", [sh("resolve-deploy-api.sh")], { cwd: root }).stdout.trim();
   if (!api) fail(2, "no-deploy-api", "Could not work out the hq-deploy address.");
+  // Check the sign-in before any change. `hq deploy` reports a missing sign-in
+  // with a generic error on some subcommands (list), so it cannot be told apart.
+  const ident = lastJson(run("bash", [sh("identity-resolve.sh")], { cwd: root }).stdout);
+  if (!ident || ident.status !== "ok") {
+    fail(1, "login-required", "Sign in to HQ first (/hq-login), then deploy again.", { reason: ident?.reason ?? ident?.status ?? "unknown" });
+  }
 
   const guard = lastJson(run("bash", [sh("guardrails-check.sh"), `${stageDir}/dist`, `${stageDir}/api`], { cwd: stageDir }).stdout);
   if (!guard || guard.pass !== true) fail(1, "guardrails", `The build did not pass the deploy checks (${String(guard?.reason ?? "no answer")}).`, { maxFiles: MAX_FILES });
@@ -772,11 +792,15 @@ async function cmdDeploy(fl: Flags): Promise<Json> {
     if (r.status !== 0) {
       const diag = r.stderr.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
       if (r.status === 127) fail(2, "hq-cli-missing", "The hq CLI was not found. Install it and sign in with hq login, then deploy again.");
-      if (/hq login/i.test(diag)) fail(1, "login-required", "Sign in to HQ first (/hq-login), then deploy again.", { reason: diag });
+      if (stage === "access-policy-company" && /company id/i.test(diag)) {
+        fail(1, "company-gate-failed", `Could not look up ${company} to set company-only access, so nothing was uploaded. Sign in again (/hq-login) or deploy with --access password.`, { diagnostic: diag });
+      }
+      if (/run '?hq login'?|rejected your sign-in|HQ sign-in for hq-deploy/i.test(diag)) fail(1, "login-required", "Sign in to HQ first (/hq-login), then deploy again.", { reason: diag });
+      if (/person identity/i.test(diag)) fail(1, "person-sign-in-required", "This deploy step needs a person's HQ sign-in, not a machine identity. Run it from your own signed-in session.", { diagnostic: diag });
       if (/database billing/i.test(diag)) fail(1, "database-billing-ack-required", `${DB_TERMS} Run deploy again with --accept-database-billing to agree.`);
       fail(1, "deploy-failed", `hq-deploy refused the ${stage} step.`, { diagnostic: diag, requests });
     }
-    const out = lastJson(r.stdout);
+    const out = cliJson(r.stdout);
     if (!out) fail(1, "deploy-failed", `hq deploy gave no answer for the ${stage} step.`, { requests });
     return out;
   };

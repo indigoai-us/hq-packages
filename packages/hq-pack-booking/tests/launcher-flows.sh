@@ -9,7 +9,8 @@
 #   through `hq deploy` (the stub runs tests/fixtures/fake-hq-deploy.mjs); the
 #   /deploy skill's helper scripts are the real ones when this pack sits inside
 #   an HQ tree with jq installed, otherwise the stand-ins in
-#   tests/fixtures/deploy-scripts/. No sign-in is touched.
+#   tests/fixtures/deploy-scripts/. identity-resolve.sh is always the
+#   stand-in, so no sign-in is touched.
 
 DEV_PID=""
 API_PID=""
@@ -120,6 +121,7 @@ else
   for s in guardrails-check.sh resolve-deploy-api.sh password-helper.sh; do cp "$here/fixtures/deploy-scripts/$s" "$scripts_dst/$s"; done
   printf 'note deploy uses the stand-in helper scripts\n'
 fi
+cp "$here/fixtures/deploy-scripts/identity-resolve.sh" "$scripts_dst/identity-resolve.sh"
 chmod +x "$scripts_dst"/*.sh
 for s in deploy-api-request.sh list-apps.sh site-events.sh; do
   [ ! -e "$scripts_dst/$s" ] && ok "fake HQ has no $s, like a fresh install" || bad "fake HQ has no $s, like a fresh install"
@@ -132,12 +134,17 @@ for _ in $(seq 1 50); do [ -s "$tmp/api.port" ] && break; sleep 0.1; done
 dlog="$tmp/api.log"
 : >"$dlog"
 export HQ_DEPLOY_API="http://127.0.0.1:$(cat "$tmp/api.port")" HQ_DEPLOY_DOMAIN="invalid" HQ_DB_BILLING_EXEMPT_ORGS="indigo"
-dep() { HOME="$tmp/home" run "$@"; }
+mkdir -p "$tmp/launcher-tmp"
+dep() { HOME="$tmp/home" TMPDIR="$tmp/launcher-tmp" run "$@"; }
+no_pw_tmp() { # name: no password temp folder is left behind
+  if ls "$tmp/launcher-tmp" | grep -q '^hq-booking-pw-'; then bad "$1" "$(ls "$tmp/launcher-tmp")"; else ok "$1"; fi
+}
 reqs() { node -e 'console.log(require("fs").readFileSync(process.argv[1],"utf8").trim().split("\n").filter(Boolean).map(l=>{const e=JSON.parse(l);return e.method+" "+e.path.replace(/app_\d+/,":id")}).join(","))' "$dlog"; }
 
 TEST_HQ_VERSION=5.345.300 dep 2 "deploy with an hq-cli older than the floor" bash "$L" deploy --accept-database-billing && has "hq-cli-too-old" '"error":"hq-cli-too-old"'
 [ ! -s "$dlog" ] && ok "nothing sent with an old hq-cli" || bad "nothing sent with an old hq-cli" "$(reqs)"
 TEST_IDENTITY=login_required dep 1 "deploy when signed out" bash "$L" deploy --accept-database-billing && has "login-required" '"error":"login-required"'
+[ ! -s "$dlog" ] && ok "nothing sent when signed out" || bad "nothing sent when signed out" "$(reqs)"
 : >"$dlog"
 dep 1 "deploy without accepting database billing stops" bash "$L" deploy
 has "database terms in plain words" 'costs $10 a month' && has "billing error code" '"error":"database-billing-ack-required"'
@@ -161,13 +168,22 @@ node -e 'const l=require("fs").readFileSync(process.argv[1],"utf8").trim().split
 dep 0 "redeploy" bash "$L" deploy
 has "redeploy keeps the password" 'existing password was kept' && hasnt "no new password" '"password":"'
 [ "$(reqs)" = "GET /api/apps,GET /api/apps/:id,POST /api/apps/:id/deploy" ] && ok "redeploy only uploads" || bad "redeploy only uploads" "$(reqs)"
+no_pw_tmp "the password temp file is removed after a deploy"
+: >"$dlog"
+TEST_FAIL_PASSWORD_GATE=1 dep 1 "a failed password gate stops the deploy" bash "$L" deploy --password longenough1 && has "deploy-failed on the gate" '"error":"deploy-failed"'
+hasnt "a failed gate uploads nothing" '"deployId"'
+grep -q '/deploy"' "$dlog" && bad "no upload after a failed gate" "$(reqs)" || ok "no upload after a failed gate"
+no_pw_tmp "the password temp file is removed after a failed gate"
+: >"$dlog"
+TEST_COMPANY_UID_FAIL=1 dep 1 "company gate without a company id stops" bash "$L" deploy --access company && has "company-gate-failed" '"error":"company-gate-failed"'
+grep -q '/deploy"' "$dlog" && bad "no upload when the company gate fails" "$(reqs)" || ok "no upload when the company gate fails"
 : >"$dlog"
 dep 0 "deploy --access public" bash "$L" deploy --access public && has "public warning" '"warning":"The pages are public'
 grep -q '"mode":"public"' "$dlog" && ok "public access set" || bad "public access set"
 : >"$dlog"
 dep 0 "deploy --access company" bash "$L" deploy --access company
 grep -q '"mode":"company"' "$dlog" && ok "company access set through hq deploy access" || bad "company access set through hq deploy access" "$(cat "$dlog")"
-[ "$(reqs)" = "GET /api/apps,GET /api/apps/:id,PUT /api/apps/:id/access-policy,POST /api/apps/:id/deploy" ] && ok "company gate before the upload" || bad "company gate before the upload" "$(reqs)"
+[ "$(reqs)" = "GET /api/apps,GET /api/apps/:id,GET /api/apps/:id/access-policy,GET /api/apps/:id,PUT /api/apps/:id/access-policy,POST /api/apps/:id/deploy" ] && ok "company gate before the upload" || bad "company gate before the upload" "$(reqs)"
 dep 2 "deploy --password with public access" bash "$L" deploy --access public --password longenough
 dep 2 "deploy with a short password" bash "$L" deploy --password short
 dep 1 "deploy --company other" bash "$L" deploy --company other && has "deploy other-company" '"error":"other-company"'

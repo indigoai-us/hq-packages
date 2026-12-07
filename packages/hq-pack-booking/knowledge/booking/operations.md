@@ -49,15 +49,19 @@ company is refused.
 `deploy [--access password|company|public] [--password <pw>]
 [--accept-database-billing]` uploads `stage/` as an hq-deploy `app` with a
 database. Like the `/deploy` skill, it makes every hq-deploy call through the
-hq CLI (`hq deploy`, hq-cli 5.345.311 or newer), and uses two of the
-`/deploy` skill's helper scripts in `.claude/skills/deploy/scripts/`:
+hq CLI (`hq deploy`, hq-cli 5.345.311 or newer), and uses four of the
+`/deploy` skill's helper scripts in `.claude/skills/deploy/scripts/`
+(`identity-resolve.sh`, `resolve-deploy-api.sh`, `guardrails-check.sh`,
+`password-helper.sh`):
 
 1. `resolve-deploy-api.sh` for the hq-deploy address (passed to the CLI as
-   `HQ_DEPLOY_API_URL`).
+   `HQ_DEPLOY_API_URL`), `identity-resolve.sh` to check the sign-in before
+   anything changes (signed out: stop and say "/hq-login").
 2. `guardrails-check.sh stage/dist stage/api`, run from `stage/`, builds the
    tarball (with `db/migrations/`) and applies the caps.
 3. `hq deploy ... --company {co} --json`, which signs in and sends
-   `X-Org-Slug: {co}` (signed out: stop and say "/hq-login"):
+   `X-Org-Slug: {co}`. Enabling the database needs a person's sign-in, not a
+   machine identity (`person-sign-in-required`):
    - `hq deploy list`; `hq deploy create <app> --type app` when the app is new;
    - `hq deploy app-info <id>`;
    - `hq deploy enable-database <id> --acknowledge-database-billing` when the

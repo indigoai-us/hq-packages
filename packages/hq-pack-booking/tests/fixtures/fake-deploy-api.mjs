@@ -59,7 +59,7 @@ const server = createServer((req, res) => {
       if (req.method === "GET") return send(res, 200, { apps: [...apps.values()].filter((a) => a.org === org) });
       if (req.method === "POST") {
         if (!body?.name || body.type !== "app") return send(res, 400, { error: { code: "VALIDATION", message: "name and type app required" } });
-        const app = { id: `app_${++n}`, name: body.name, type: body.type, subdomain: body.name, org, accessMode: "public", database: false };
+        const app = { id: `app_${++n}`, name: body.name, type: body.type, subdomain: body.name, org, accessMode: "public", passwordProtected: false, database: false };
         apps.set(app.id, app);
         return send(res, 201, app);
       }
@@ -79,11 +79,17 @@ const server = createServer((req, res) => {
       if (!["public", "password", "private"].includes(body?.mode)) return send(res, 400, { error: { code: "VALIDATION", message: "mode" } });
       if (body.mode === "password" && !(typeof body.password === "string" && body.password.length >= 8)) return send(res, 400, { error: { code: "VALIDATION", message: "password" } });
       app.accessMode = body.mode;
+      app.passwordProtected = body.mode === "password";
       return send(res, 200, { ok: true, accessMode: app.accessMode });
+    }
+    if (action === "access-policy" && req.method === "GET") {
+      return send(res, 200, { appId: app.id, mode: app.accessMode, companyUid: app.companyUid ?? "", users: [], groups: [] });
     }
     if (action === "access-policy" && req.method === "PUT") {
       app.accessMode = body?.mode;
-      return send(res, 200, { ok: true });
+      app.passwordProtected = false;
+      app.companyUid = body?.companyUid;
+      return send(res, 200, { appId: app.id, mode: app.accessMode, companyUid: app.companyUid, users: [], groups: [], policyVersion: 1 });
     }
     if (action === "deploy" && req.method === "POST") {
       if (!entry.form?.type || !entry.form.file) return send(res, 400, { error: { code: "VALIDATION", message: "type=app and file required" } });
