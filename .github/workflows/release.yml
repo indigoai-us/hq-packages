@@ -22,7 +22,42 @@ permissions:
   id-token: write # Required for OIDC → npm trusted publishing
 
 jobs:
+  # Release gate. A publish to npm is a production release, so the pack tests
+  # always run here even while per-change (push/PR) unit tests are paused in
+  # tests.yml (indigo-pause-unit-test-ci-jobs-2026-12-03). The release job
+  # `needs:` this job, so any failing pack test blocks every publish.
+  pack-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Run pack tests (gate)
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          tests=(packages/*/tests/*.test.sh)
+          if ((${#tests[@]} == 0)); then
+            echo 'no pack tests found'
+          fi
+
+          for t in "${tests[@]}"; do
+            echo "::group::$t"
+            bash "$t"
+            echo "::endgroup::"
+          done
+
   release:
+    needs: pack-tests
     runs-on: ubuntu-latest
 
     steps:
@@ -40,24 +75,6 @@ jobs:
           set -euo pipefail
           npm install -g npm@latest
           npm --version
-
-      - name: Run pack tests (gate)
-        if: false # paused: all unit tests paused (indigo-pause-unit-test-ci-jobs-2026-12-03)
-        shell: bash
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-
-          tests=(packages/*/tests/*.test.sh)
-          if ((${#tests[@]} == 0)); then
-            echo 'no pack tests found'
-          fi
-
-          for t in "${tests[@]}"; do
-            echo "::group::$t"
-            bash "$t"
-            echo "::endgroup::"
-          done
 
       - name: Publish changed packages
         shell: bash
