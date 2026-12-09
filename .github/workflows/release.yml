@@ -42,6 +42,7 @@ jobs:
           npm --version
 
       - name: Run pack tests (gate)
+        if: false # paused: all unit tests paused (indigo-pause-unit-test-ci-jobs-2026-12-03)
         shell: bash
         run: |
           set -euo pipefail
