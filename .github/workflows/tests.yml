@@ -20,14 +20,19 @@ jobs:
       - name: Release manifest integrity
         run: bash tests/manifest-integrity.test.sh
       - name: HQ Anywhere generated package layout
+        if: false # paused: all unit tests paused (indigo-pause-unit-test-ci-jobs-2026-12-03)
         run: bash tests/hq-anywhere-package-layout.test.sh
       - name: HQ Anywhere daemon hook shim behavior
+        if: false # paused: all unit tests paused (indigo-pause-unit-test-ci-jobs-2026-12-03)
         run: bash tests/hqd-hook-shim.test.sh
       - name: HQ Anywhere daemon hook flag cache
+        if: false # paused: all unit tests paused (indigo-pause-unit-test-ci-jobs-2026-12-03)
         run: bash tests/hqd-hook-flag-cache.test.sh
       - name: HQ Anywhere runtime flag reader
+        if: false # paused: all unit tests paused (indigo-pause-unit-test-ci-jobs-2026-12-03)
         run: bash tests/hq-anywhere-runtime-flag.test.sh
       - name: HQ Anywhere plugin and Codex shim parity
+        if: false # paused: all unit tests paused (indigo-pause-unit-test-ci-jobs-2026-12-03)
         run: bash tests/hq-anywhere-shim-parity.test.sh
       # hq-pack-booking runs its TypeScript with Node's built-in type stripping
       # (Node 22.6+), so pin a Node version rather than relying on the image.
@@ -35,6 +40,7 @@ jobs:
         with:
           node-version: '22'
       - name: Run all pack test scripts
+        if: false # paused: all unit tests paused (indigo-pause-unit-test-ci-jobs-2026-12-03)
         run: |
           set -euo pipefail
           shopt -s nullglob

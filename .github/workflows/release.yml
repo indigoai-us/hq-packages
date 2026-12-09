@@ -22,24 +22,22 @@ permissions:
   id-token: write # Required for OIDC → npm trusted publishing
 
 jobs:
-  release:
+  # Release gate. A publish to npm is a production release, so the pack tests
+  # always run here even while per-change (push/PR) unit tests are paused in
+  # tests.yml (indigo-pause-unit-test-ci-jobs-2026-12-03). The release job
+  # `needs:` this job, so any failing pack test blocks every publish.
+  pack-tests:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          # Trusted publishing needs Node >= 22.14 and npm CLI >= 11.5.1
           node-version: 24
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
-
-      - name: Ensure npm supports trusted publishing
-        run: |
-          set -euo pipefail
-          npm install -g npm@latest
-          npm --version
 
       - name: Run pack tests (gate)
         shell: bash
@@ -57,6 +55,26 @@ jobs:
             bash "$t"
             echo "::endgroup::"
           done
+
+  release:
+    needs: pack-tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          # Trusted publishing needs Node >= 22.14 and npm CLI >= 11.5.1
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Ensure npm supports trusted publishing
+        run: |
+          set -euo pipefail
+          npm install -g npm@latest
+          npm --version
 
       - name: Publish changed packages
         shell: bash
