@@ -1,0 +1,10 @@
+# actionlint configuration.
+#
+# Unit-test jobs are paused on purpose with `if: false`
+# (indigo-pause-unit-test-ci-jobs-2026-12-03). actionlint flags a constant
+# `false` condition as an error, so ignore only that message, and only in
+# the workflow that holds the pauses. Any other error still fails the lint.
+paths:
+  .github/workflows/tests.yml:
+    ignore:
+      - 'constant expression "false" in condition'
