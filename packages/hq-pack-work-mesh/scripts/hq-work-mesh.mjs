@@ -68,7 +68,7 @@ class WorkMeshContractError extends Error {
 }
 
 function usage() {
-  return `Usage: core/scripts/work-mesh.sh <command> [options]
+  return `Usage: core/scripts/hq-work-mesh.sh <command> [options]
 
 Commands:
   check      Show active work-mesh threads for a company/project

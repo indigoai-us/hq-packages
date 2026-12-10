@@ -1,6 +1,7 @@
 // A stand-in for the hq-deploy control plane, for tests of `hq-booking.sh deploy`.
-// Implements the app routes the deploy skill's helper scripts call and logs each
-// request (one JSON line per request) so the test can check the sequence.
+// Implements the app routes that `hq deploy` (tests/fixtures/fake-hq-deploy.mjs
+// stands in for it) calls, and logs each request (one JSON line per request) so
+// the test can check the sequence.
 //
 //   node fake-deploy-api.mjs <port-file> <log-file>
 //
@@ -58,7 +59,7 @@ const server = createServer((req, res) => {
       if (req.method === "GET") return send(res, 200, { apps: [...apps.values()].filter((a) => a.org === org) });
       if (req.method === "POST") {
         if (!body?.name || body.type !== "app") return send(res, 400, { error: { code: "VALIDATION", message: "name and type app required" } });
-        const app = { id: `app_${++n}`, name: body.name, type: body.type, subdomain: body.name, org, accessMode: "public", database: false };
+        const app = { id: `app_${++n}`, name: body.name, type: body.type, subdomain: body.name, org, accessMode: "public", passwordProtected: false, database: false };
         apps.set(app.id, app);
         return send(res, 201, app);
       }
@@ -78,17 +79,23 @@ const server = createServer((req, res) => {
       if (!["public", "password", "private"].includes(body?.mode)) return send(res, 400, { error: { code: "VALIDATION", message: "mode" } });
       if (body.mode === "password" && !(typeof body.password === "string" && body.password.length >= 8)) return send(res, 400, { error: { code: "VALIDATION", message: "password" } });
       app.accessMode = body.mode;
+      app.passwordProtected = body.mode === "password";
       return send(res, 200, { ok: true, accessMode: app.accessMode });
+    }
+    if (action === "access-policy" && req.method === "GET") {
+      return send(res, 200, { appId: app.id, mode: app.accessMode, companyUid: app.companyUid ?? "", users: [], groups: [] });
     }
     if (action === "access-policy" && req.method === "PUT") {
       app.accessMode = body?.mode;
-      return send(res, 200, { ok: true });
+      app.passwordProtected = false;
+      app.companyUid = body?.companyUid;
+      return send(res, 200, { appId: app.id, mode: app.accessMode, companyUid: app.companyUid, users: [], groups: [], policyVersion: 1 });
     }
     if (action === "deploy" && req.method === "POST") {
       if (!entry.form?.type || !entry.form.file) return send(res, 400, { error: { code: "VALIDATION", message: "type=app and file required" } });
       if (!app.database) return send(res, 409, { error: { code: "DATABASE_BILLING_ACK_REQUIRED", message: "terms" } });
       const deployId = `dep_${++n}`;
-      return send(res, 202, { deployId, statusUrl: `/api/deploys/${deployId}` });
+      return send(res, 200, { appId: app.id, deployId, version: n, status: "queued", statusUrl: `/api/apps/${app.id}/deploys/${deployId}/status` });
     }
     return send(res, 404, { error: { code: "NOT_FOUND", message: "no route" } });
   });

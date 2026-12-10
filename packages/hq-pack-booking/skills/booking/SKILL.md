@@ -178,8 +178,8 @@ with `hq secrets set`).
 - `build` checks the file, copies the app template to
   `workspace/booking-builds/{co}/`, applies overrides, runs npm and stages the
   upload. It refuses an upload over hq-deploy's 100-file cap.
-- `deploy` uploads the staged build through the `/deploy` skill's helper
-  scripts as an `app` with a database. App name `booking-{co}` unless
+- `deploy` uploads the staged build through `hq deploy` (hq-cli 5.345.311 or
+  newer; `hq-cli-too-old` means update it) as an `app` with a database. App name `booking-{co}` unless
   `prototype.appName` is set. Before the first deploy for a company that pays
   for databases, read the terms from the refusal to the user and ask one
   yes-or-no question; only on yes run `deploy --accept-database-billing`.
