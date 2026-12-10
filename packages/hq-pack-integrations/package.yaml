@@ -10,7 +10,7 @@ contributes:
   workers: []
   knowledge: []
   skills:
-    - hq-integrations
+    - hq-integrations-gateway
   hooks: []
   policies: []
   commands: []

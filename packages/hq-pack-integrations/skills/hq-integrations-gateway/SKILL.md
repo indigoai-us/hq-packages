@@ -1,5 +1,5 @@
 ---
-name: hq-integrations
+name: hq-integrations-gateway
 description: Use HQ's Integrations Gateway add-on pack to discover, connect, read from, and call company-governed third-party apps (Linear, Notion, Jira, Slack, Gmail, Drive, HubSpot, and more).
 ---
 

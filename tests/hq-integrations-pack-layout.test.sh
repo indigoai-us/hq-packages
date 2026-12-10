@@ -48,7 +48,7 @@ const packDir = path.join(root, 'packages/hq-pack-integrations');
 for (const file of [
   'package.yaml',
   'mcp/hq-integrations.json',
-  'skills/hq-integrations/SKILL.md',
+  'skills/hq-integrations-gateway/SKILL.md',
   'README.md',
 ]) {
   if (!fs.existsSync(path.join(packDir, file))) {
