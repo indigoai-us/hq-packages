@@ -39,6 +39,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+      - name: HQ Integrations add-on pack layout
+        run: bash tests/hq-integrations-pack-layout.test.sh
       - name: Run all pack test scripts
         if: false # paused: all unit tests paused (indigo-pause-unit-test-ci-jobs-2026-12-03)
         run: |

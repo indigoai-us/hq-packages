@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "hq-integrations": {
+      "type": "http",
+      "url": "https://hq-mcp.hq.computer/mcp/integrations"
+    }
+  }
+}

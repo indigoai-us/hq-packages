@@ -1,0 +1,5 @@
+{
+  "name": "hq-integrations",
+  "version": "0.1.0",
+  "description": "HQ Integrations Gateway add-on pack — governed access to connected third-party apps (Linear, Notion, Jira, Slack, Gmail, and more) via HQ's remote MCP gateway."
+}
