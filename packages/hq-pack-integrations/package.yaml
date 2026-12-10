@@ -1,0 +1,26 @@
+name: hq-pack-integrations
+version: 0.1.0
+publisher: '@indigoai-us'
+access: public
+description: 'HQ Integrations Gateway add-on pack — registers the dedicated remote MCP gateway (https://hq-mcp.hq.computer/mcp/integrations) and skill for governed third-party app integrations.'
+requires:
+  hqCore: '>=15.0.0'
+capabilities: []
+contributes:
+  workers: []
+  knowledge: []
+  skills:
+    - hq-integrations
+  hooks: []
+  policies: []
+  commands: []
+  mcp:
+    - hq-integrations
+keywords:
+  - hq
+  - hq-pack
+  - integrations
+  - mcp
+  - gateway
+license: MIT
+repository: 'https://github.com/indigoai-us/hq-packages'
