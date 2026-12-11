@@ -48,6 +48,54 @@
       "rule": "pii/email",
       "pattern": "compatible; Bytespider; spider-feedback@bytedance\\.com",
       "reason": "Public contact address inside ByteDance's published crawler user-agent string."
+    },
+    {
+      "path": "packages/hq-pack-feature-map/package.json",
+      "rule": "ref/repo-or-pr",
+      "pattern": "https://github\\.com/indigoai-u[s]/hq-packages\\.git",
+      "reason": "Public repository URL required by tests/manifest-integrity.test.sh for npm trusted publishing."
+    },
+    {
+      "path": "packages/hq-pack-feature-map/package.yaml",
+      "rule": "deny/term",
+      "pattern": "coreyepstei[n]/(tap/)?feature-map",
+      "reason": "Public open-source MIT feature-map repository URL approved by repo owner."
+    },
+    {
+      "path": "packages/hq-pack-feature-map/README.md",
+      "rule": "deny/term",
+      "pattern": "coreyepstei[n]/(tap/)?feature-map",
+      "reason": "Public open-source MIT feature-map repository and Homebrew tap install links approved by repo owner."
+    },
+    {
+      "path": "packages/hq-pack-feature-map/CHANGELOG.md",
+      "rule": "deny/term",
+      "pattern": "coreyepstei[n]/(tap/)?feature-map",
+      "reason": "Public open-source MIT feature-map repository link approved by repo owner."
+    },
+    {
+      "path": "packages/hq-pack-feature-map/knowledge/feature-map/FORMAT.md",
+      "rule": "deny/term",
+      "pattern": "coreyepstei[n]/(tap/)?feature-map",
+      "reason": "Public open-source MIT feature-map repository link approved by repo owner."
+    },
+    {
+      "path": "packages/hq-pack-feature-map/skills/feature-map-bootstrap/SKILL.md",
+      "rule": "deny/term",
+      "pattern": "coreyepstei[n]/(tap/)?feature-map",
+      "reason": "Public open-source MIT feature-map install links approved by repo owner."
+    },
+    {
+      "path": "packages/hq-pack-feature-map/skills/feature-map-view/SKILL.md",
+      "rule": "deny/term",
+      "pattern": "coreyepstei[n]/(tap/)?feature-map",
+      "reason": "Public open-source MIT feature-map install links approved by repo owner."
+    },
+    {
+      "path": "packages/hq-pack-feature-map/tests/pack-layout.test.sh",
+      "rule": "deny/term",
+      "pattern": "coreyepstei[n]/(tap/)?feature-map",
+      "reason": "Public open-source MIT feature-map Homebrew tap install assertion approved by repo owner."
     }
   ]
 }
