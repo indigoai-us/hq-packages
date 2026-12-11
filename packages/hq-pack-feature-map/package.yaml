@@ -1,8 +1,8 @@
 name: hq-pack-feature-map
-version: 0.1.0
+version: 0.1.1
 publisher: '@indigoai-us'
 access: public
-description: 'Company-agnostic product feature map for HQ (hqforwork.com): plain-markdown feature records, deterministic lookup index, check-result recorder, inline agent hooks, MCP server, and local interactive Sigma/Graphology graph viewer powered by the open-source feature-map Rust binary.'
+description: 'Structured feature graph outside your repos for coding agents. Injects 5 ms pre-edit context cards in flow, ties real checks, telemetry, and blast radius to stable feature IDs, and includes a local Swiss star-chart viewer powered by the open-source feature-map Rust binary.'
 license: MIT
 upstream:
   repo: 'https://github.com/coreyepstein/feature-map'
@@ -32,10 +32,9 @@ contributes:
   commands: []
   scripts: []
 keywords:
-  - hq
-  - hq-pack
-  - feature-map
-  - product-map
-  - architecture
-  - health-layer
-  - mcp
+  - feature-graph
+  - agent-context
+  - mcp-server
+  - rust-cli
+  - blast-radius
+  - coding-agents
