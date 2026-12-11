@@ -1,8 +1,8 @@
 {
   "name": "@indigoai-us/hq-pack-feature-map",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
-  "description": "HQ content pack: company-agnostic product feature map, deterministic lookup index, check recorder, MCP server, and local interactive graph viewer powered by the MIT feature-map Rust binary",
+  "description": "Structured feature graph outside your repos for coding agents. Injects 5 ms pre-edit context cards in flow, ties real checks, telemetry, and blast radius to stable feature IDs, and includes a local Swiss star-chart viewer powered by the open-source feature-map Rust binary.",
   "files": [
     "knowledge",
     "skills",
@@ -17,12 +17,12 @@
     "directory": "packages/hq-pack-feature-map"
   },
   "keywords": [
-    "hq",
-    "hq-pack",
-    "feature-map",
-    "product-map",
-    "health-layer",
-    "mcp"
+    "feature-graph",
+    "agent-context",
+    "mcp-server",
+    "rust-cli",
+    "blast-radius",
+    "coding-agents"
   ],
   "license": "MIT"
 }
