@@ -2,16 +2,24 @@ name: hq-pack-feature-map
 version: 0.1.0
 publisher: '@indigoai-us'
 access: public
-description: 'Company-agnostic product feature map: structured feature records, governs index, check-result recorder, policy linker, and interactive Sigma/Graphology Health-layer map view.'
+description: 'Company-agnostic product feature map for HQ (hqforwork.com): plain-markdown feature records, deterministic lookup index, check-result recorder, inline agent hooks, MCP server, and local interactive Sigma/Graphology graph viewer powered by the open-source feature-map Rust binary.'
 license: MIT
+upstream:
+  repo: 'https://github.com/coreyepstein/feature-map'
+  ref: 'main'
+  license: 'MIT'
+  kind: companion
 requires:
   hqCore: '>=15.0.0'
+capabilities:
+  - fs
 initialization:
   entrypoint: feature-map-bootstrap
   prompt: >
-    Feature Map pack installed. Run /feature-map-bootstrap to scaffold and
-    populate companies/<company>/feature-map/ from your repos, then run
-    /feature-map-view to open the interactive Health-layer map.
+    Feature Map pack installed. Install the open-source feature-map binary if
+    needed, run /feature-map-bootstrap to scaffold and populate
+    companies/<company>/feature-map/ from your repos, then run
+    /feature-map-view to open the interactive graph viewer.
 contributes:
   workers: []
   knowledge:
@@ -29,5 +37,5 @@ keywords:
   - feature-map
   - product-map
   - architecture
-  - governs-index
   - health-layer
+  - mcp

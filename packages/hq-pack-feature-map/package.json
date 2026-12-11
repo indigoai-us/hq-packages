@@ -1,13 +1,15 @@
 {
   "name": "@indigoai-us/hq-pack-feature-map",
   "version": "0.1.0",
-  "description": "HQ content pack: company-agnostic product feature map, governs index, check recorder, policy linker, and interactive Health-layer graph view",
+  "private": true,
+  "description": "HQ content pack: company-agnostic product feature map, deterministic lookup index, check recorder, MCP server, and local interactive graph viewer powered by the MIT feature-map Rust binary",
   "files": [
     "knowledge",
     "skills",
     "package.yaml",
     "README.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "cover.png"
   ],
   "repository": {
     "type": "git",
@@ -19,11 +21,8 @@
     "hq-pack",
     "feature-map",
     "product-map",
-    "governs-index",
-    "health-layer"
+    "health-layer",
+    "mcp"
   ],
-  "license": "MIT",
-  "publishConfig": {
-    "access": "public"
-  }
+  "license": "MIT"
 }
