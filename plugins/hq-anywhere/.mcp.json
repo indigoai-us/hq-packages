@@ -7,6 +7,10 @@
         "mcp",
         "serve"
       ]
+    },
+    "hq-cloud": {
+      "type": "http",
+      "url": "https://hq-mcp.hq.computer/mcp"
     }
   }
 }
