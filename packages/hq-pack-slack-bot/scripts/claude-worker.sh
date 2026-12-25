@@ -551,13 +551,17 @@ while (( RC_ATTEMPT <= MAX_RC_ATTEMPTS )); do
     echo "=== PATH ==="; echo "$PATH"
     echo "=== which claude ==="; command -v claude || echo "(not on PATH)"
     echo "=== full env (CLAUDE/ANTHROPIC/API/SESSION/TERM/PATH/SSH/LANG/LC/HOME/USER/SHELL/TMPDIR/XPC) ==="
-    # Redaction matches credential words anywhere in the name (see
-    # redact-env-values.sh). If the filter is missing, print names only.
-    env | grep -E '^(CLAUDE|ANTHROPIC|API|SESSION|TERM|PATH|SSH|LANG|LC_|HOME|USER|SHELL|TMPDIR|XPC|LAUNCH|SECURITY|AWS|AI_AGENT|BAGGAGE)' \
+    # One NAME=value line per exported variable (newlines in a value are
+    # written as \n), filtered by redact-env-values.sh, which keeps values only
+    # for known-safe names. If the filter is missing, print names only.
+    for env_name in $(compgen -e | grep -E '^(CLAUDE|ANTHROPIC|API|SESSION|TERM|PATH|SSH|LANG|LC_|HOME|USER|SHELL|TMPDIR|XPC|LAUNCH|SECURITY|AWS|AI_AGENT|BAGGAGE)'); do
+      env_value="${!env_name-}"
+      printf '%s=%s\n' "$env_name" "${env_value//$'\n'/\\n}"
+    done \
       | if [[ -f "$REDACT_ENV" ]]; then bash "$REDACT_ENV"; else sed -E 's/=.*/=<redacted>/'; fi \
       | sort
     echo "=== full env keys only (everything else, no values) ==="
-    env | awk -F= '{print $1}' | sort -u
+    compgen -e | sort -u
     echo "=== open fds for THIS shell ==="
     if command -v lsof >/dev/null 2>&1; then
       lsof -p $$ 2>/dev/null | awk 'NR<=30'
