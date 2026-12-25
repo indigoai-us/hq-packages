@@ -330,6 +330,7 @@ fi
 # this script. Resolve sibling-first; legacy companies/ghq path kept as a
 # back-compat fallback for callers that haven't vendored the helper.
 PTY_SPAWN="$(cd "$(dirname "$0")" && pwd)/claude-pty-spawn.py"
+REDACT_ENV="$(cd "$(dirname "$0")" && pwd)/redact-env-values.sh"
 if [[ ! -x "$PTY_SPAWN" ]]; then
   ALT_PTY_SPAWN="$REPO_ROOT/companies/ghq/tools/workers/v1/claude-pty-spawn.py"
   if [[ -x "$ALT_PTY_SPAWN" ]]; then
@@ -550,8 +551,10 @@ while (( RC_ATTEMPT <= MAX_RC_ATTEMPTS )); do
     echo "=== PATH ==="; echo "$PATH"
     echo "=== which claude ==="; command -v claude || echo "(not on PATH)"
     echo "=== full env (CLAUDE/ANTHROPIC/API/SESSION/TERM/PATH/SSH/LANG/LC/HOME/USER/SHELL/TMPDIR/XPC) ==="
+    # Redaction matches credential words anywhere in the name (see
+    # redact-env-values.sh). If the filter is missing, print names only.
     env | grep -E '^(CLAUDE|ANTHROPIC|API|SESSION|TERM|PATH|SSH|LANG|LC_|HOME|USER|SHELL|TMPDIR|XPC|LAUNCH|SECURITY|AWS|AI_AGENT|BAGGAGE)' \
-      | sed -E 's/(API_KEY|TOKEN|SECRET|PASSWORD|AUTH|CREDENTIALS?)=.+/\1=<redacted>/i' \
+      | if [[ -f "$REDACT_ENV" ]]; then bash "$REDACT_ENV"; else sed -E 's/=.*/=<redacted>/'; fi \
       | sort
     echo "=== full env keys only (everything else, no values) ==="
     env | awk -F= '{print $1}' | sort -u
