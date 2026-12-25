@@ -57,13 +57,16 @@ hq="$tmp/hq"
 mkdir -p "$hq/companies/acme/booking" "$hq/companies/other/booking" "$tmp/bin"
 printf 'companies:\n  acme:\n    name: Acme\n  other:\n    name: Other\n' >"$hq/companies/manifest.yaml"
 # Stub `hq`: the session company, a file-backed vault (values never printed),
-# and the member list. TEST_VAULT_FAIL=1 makes `secrets set` fail;
-# TEST_MEMBERS_FAIL=1 makes `members list` unavailable.
+# the member list, `--version` ($TEST_HQ_VERSION) and `hq deploy`
+# (tests/fixtures/fake-hq-deploy.mjs). TEST_VAULT_FAIL=1 makes `secrets set`
+# fail; TEST_MEMBERS_FAIL=1 makes `members list` unavailable.
 mkdir -p "$tmp/vault" "$tmp/members"
 cat >"$tmp/bin/hq" <<'EOF'
 #!/usr/bin/env bash
 vault="$TEST_VAULT_DIR"
 if [ "$*" = "core hq-session get company_slug" ]; then printf '%s' "${TEST_SESSION_COMPANY:-}"; exit 0; fi
+if [ "$*" = "--version" ]; then printf '%s\n' "${TEST_HQ_VERSION:-5.345.323}"; exit 0; fi
+if [ "${1:-}" = "deploy" ]; then shift; exec node "$TEST_FAKE_HQ_DEPLOY" "$@"; fi
 if [ "${1:-}" = "secrets" ] && [ "${2:-}" = "--company" ]; then
   co="$3"; sub="$4"; name="$5"
   case "$sub" in
@@ -92,7 +95,7 @@ fi
 exit 9
 EOF
 chmod +x "$tmp/bin/hq"
-export PATH="$tmp/bin:$PATH" HQ_ROOT="$hq" TEST_VAULT_DIR="$tmp/vault" TEST_MEMBERS_DIR="$tmp/members"
+export PATH="$tmp/bin:$PATH" HQ_ROOT="$hq" TEST_VAULT_DIR="$tmp/vault" TEST_MEMBERS_DIR="$tmp/members" TEST_FAKE_HQ_DEPLOY="$here/fixtures/fake-hq-deploy.mjs"
 ALL_OUT="$tmp/all-output.log"
 : >"$ALL_OUT"
 

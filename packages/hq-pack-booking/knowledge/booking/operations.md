@@ -48,25 +48,33 @@ company is refused.
 
 `deploy [--access password|company|public] [--password <pw>]
 [--accept-database-billing]` uploads `stage/` as an hq-deploy `app` with a
-database. It goes through the `/deploy` skill's helper scripts in
-`.claude/skills/deploy/scripts/`:
+database. Like the `/deploy` skill, it makes every hq-deploy call through the
+hq CLI (`hq deploy`, hq-cli 5.345.311 or newer), and uses four of the
+`/deploy` skill's helper scripts in `.claude/skills/deploy/scripts/`
+(`identity-resolve.sh`, `resolve-deploy-api.sh`, `guardrails-check.sh`,
+`password-helper.sh`):
 
-1. `resolve-deploy-api.sh` for the hq-deploy address, `identity-resolve.sh`
-   for the sign-in (signed out: stop and say "/hq-login").
+1. `resolve-deploy-api.sh` for the hq-deploy address (passed to the CLI as
+   `HQ_DEPLOY_API_URL`), `identity-resolve.sh` to check the sign-in before
+   anything changes (signed out: stop and say "/hq-login").
 2. `guardrails-check.sh stage/dist stage/api`, run from `stage/`, builds the
    tarball (with `db/migrations/`) and applies the caps.
-3. Through `deploy-api-request.sh`, with `X-Org-Slug: {co}`:
-   - `GET /api/apps`; `POST /api/apps {name, type: "app"}` when the app is new;
-   - `GET /api/apps/{id}`;
-   - `PATCH /api/apps/{id} {database: true, databaseBillingAcknowledged: true}`
-     when the app has no database yet;
+3. `hq deploy ... --company {co} --json`, which signs in and sends
+   `X-Org-Slug: {co}`. Enabling the database needs a person's sign-in, not a
+   machine identity (`person-sign-in-required`):
+   - `hq deploy list`; `hq deploy create <app> --type app` when the app is new;
+   - `hq deploy app-info <id>`;
+   - `hq deploy enable-database <id> --acknowledge-database-billing` when the
+     app has no database yet;
    - the access gate before the upload, so the pages are never live without
-     it: `POST /access-mode {mode: "password", password}` (password),
-     `PUT /access-policy {mode: "company", companyUid}` (company) or
-     `POST /access-mode {mode: "public"}`;
-   - `POST /api/apps/{id}/deploy` as multipart `type=app`,
-     `database_billing_acknowledged=true`, `file=<tarball>`.
+     it: `hq deploy password-gate <id> --password-file <tmp file>` (password),
+     `hq deploy access <id> --mode company --yes` (company) or
+     `hq deploy access <id> --mode public --yes`;
+   - `hq deploy upload-app <id> <tarball> [--acknowledge-database-billing]`.
 4. Writes `deploy.json` and prints the URL `https://{subdomain}.indigo-hq.com`.
+
+hq-core 16.0.51 removed the `/deploy` skill's raw API helper scripts, so the
+pack no longer calls them.
 
 Database billing follows the deploy skill: $10 a month per database app with
 included usage. Companies listed in `HQ_DB_BILLING_EXEMPT_ORGS` (default

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+Deploy on fresh HQ installs.
+
+- `hq-booking.sh deploy` no longer calls the `/deploy` skill's
+  `deploy-api-request.sh`, which hq-core removed in 16.0.51 (US-033). Every
+  hq-deploy call now goes through `hq deploy` (`list`, `create`, `app-info`,
+  `enable-database`, `password-gate`, `access`, `upload-app`), and deploy
+  needs hq-cli 5.345.311 or newer. The password reaches the CLI in a private
+  temp file, never on its command line. Company-only access no longer reads
+  the vault directly; `hq deploy access --mode company` does that.
+
 Booking app backend prototype (sandbox providers).
 
 - Booking API for hq-deploy's `app` type: public slots, holds, bookings,
