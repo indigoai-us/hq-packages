@@ -50,8 +50,10 @@ delegating cloud provisioning to the canonical CLI subcommand
   it for recursive baseline access. Members hold no implicit
   file access (only owner/admin bypass the ACL walk), so without these rows a
   member cannot push the knowledge they create or pull what teammates wrote.
-  Only write a grant for a folder that has no access rule yet, so running this
-  again never widens access an owner has narrowed.
+  Write them without asking only for a company this run created
+  (`created_entity` is true). For a company that was already in HQ Cloud an
+  owner may have narrowed or removed access on purpose, so the script changes
+  nothing and prints `ASK:` lines instead. See "After the script".
   A failed grant is a warning with the exact re-run command, not a hard exit.
   Narrow it afterward with `/team-access` when a folder mixes shared and
   private material. `ontology/`, `signals/`, and `sources/` are never in the
@@ -170,11 +172,13 @@ if [ -n "$provision_json" ]; then
   vault_api_url="$(printf '%s' "$provision_json" | jq -r '.vault_api_url // ""')"
   manifest_patched="$(printf '%s' "$provision_json" | jq -r '.manifest_patched // false')"
   config_written="$(printf '%s' "$provision_json" | jq -r '.config_written // false')"
+  created_entity="$(printf '%s' "$provision_json" | jq -r '.created_entity // false')"
   sync_ok="$(printf '%s' "$provision_json" | jq -r '.initial_sync.ok // false')"
   files_uploaded="$(printf '%s' "$provision_json" | jq -r '.initial_sync.files_uploaded // 0')"
 else
   cloud_uid=""; bucket_name=""; vault_api_url=""
   manifest_patched=false; config_written=false; sync_ok=false; files_uploaded=0
+  created_entity=false
 fi
 
 # Membership self-check — confirms the new cloud_uid is visible to the
@@ -247,12 +251,14 @@ fi
 # per-folder on purpose: never a bucket-wide '*' grant. Use an explicit `/*`
 # shared glob for recursive access; a trailing `/` only authorizes creating one
 # direct child and locks that child to its creator after first upload.
-# A repeated grant replaces the @all entry that is there, so a folder that
-# already has an access rule is left alone: an owner may have narrowed it.
+# A repeated grant replaces the @all entry that is there, so a folder with its
+# own access rule is left alone. On a company that existed before this run, a
+# folder without one is not touched either: an owner may have removed the rule,
+# or set access above or below the folder. The person decides (ASK lines).
 access_rule() { # for $prefix, written all three ways: prints set, none or unknown
-  local path exists rule="none"
-  for path in "$prefix/*" "$prefix/" "$prefix"; do
-    exists="$(hq files acl "$path" --company "$slug" --json 2>/dev/null | jq -r '.exists' 2>/dev/null || true)"
+  local pattern exists rule="none" # not "path": in zsh that is the PATH
+  for pattern in "$prefix/*" "$prefix/" "$prefix"; do
+    exists="$(hq files acl "$pattern" --company "$slug" --json 2>/dev/null | jq -r '.exists' 2>/dev/null || true)"
     case "$exists" in
       true) echo "set"; return 0 ;;
       false) ;;
@@ -266,9 +272,11 @@ for prefix in knowledge projects policies skills; do
   rule="$(access_rule)"
   if [ "$rule" = "set" ]; then
     echo "Kept the access already set on $prefix"
-  elif [ "$rule" = "unknown" ]; then
+  elif [ "$rule" != "none" ]; then
     echo "WARN: could not read the access set on $prefix, so nothing was changed there." >&2
     baseline_grant_failures=$((baseline_grant_failures + 1))
+  elif [ "$created_entity" != "true" ]; then
+    echo "ASK: $prefix has no team access rule of its own. Nothing was changed."
   elif hq files share "$prefix/*" --with @all --permission write --company "$slug" >/dev/null 2>&1; then
     echo "Baseline grant: @all write on $prefix/*"
   else
@@ -302,6 +310,23 @@ case "$membership_visible" in
     ;;
 esac
 ```
+
+## After the script
+
+If it printed `ASK:` lines, ask the person once, naming those folders:
+
+> These folders in {slug} have no team access rule of their own: {folders}.
+> Should everyone in {slug} be able to read and change everything in them? This
+> can also open subfolders that are shared with only some people now.
+
+Only after a yes, run this for each folder they agreed to:
+
+```bash
+hq files share '{folder}/*' --with @all --permission write --company {slug}
+```
+
+On a no, or with nobody to ask, change nothing and say which folders the team may
+not be able to open. `/team-access` sets it later.
 
 ## See also
 
