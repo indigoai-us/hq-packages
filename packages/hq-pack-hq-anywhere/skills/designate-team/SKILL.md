@@ -2,6 +2,10 @@
 name: designate-team
 description: Mark a company as HQ Pro cloud-backed and sync its team setup.
 allowed-tools: Read, Bash(bash:*), Bash(yq:*), Bash(awk:*), Bash(grep:*), Bash(wc:*), Bash(tr:*), Bash(mkdir:*), Bash(mktemp:*), Bash(mv:*), Bash(printf:*), Bash(date:*), Bash(jq:*), Bash(hq:*), Bash
+compatibility: "Works across Claude Code, Codex CLI, Grok Build, and Antigravity. Requires hq CLI."
+metadata:
+  hq_runtimes: "claude,codex,grok,antigravity"
+  hq_requires: "hq-cli"
 ---
 
 # /designate-team
@@ -26,8 +30,9 @@ delegating cloud provisioning to the canonical CLI subcommand
 - Delegate manifest patching, vault entity creation, S3 bucket provisioning, and
   initial sync to `hq cloud provision company <slug>`. The CLI emits one line of
   structured JSON to stdout on success (or partial success on exit code 3).
-- If `hq` is not on `PATH`, print the exact subcommand for the user to run later
-  and exit 0 (company.yaml has been written; remaining work is recoverable).
+- If `hq` is not on `PATH`, tell the user to run `/designate-team {slug}` again
+  after installing it and exit 0 (company.yaml has been written; remaining work
+  is recoverable).
 - Echo the active HQ environment (vault URL, Cognito pool domain, current
   operator) before calling the CLI. This catches "wrong userpool" / "wrong
   vault" surprises early and works for every HQ user — no owner-specific paths.
@@ -36,7 +41,8 @@ delegating cloud provisioning to the canonical CLI subcommand
   response, the company will appear in the HQ console for the current operator.
   This is the same endpoint the console calls, so a green check here is a
   deterministic guarantee of console visibility.
-- After the CLI succeeds, write the baseline member grants: `@all write` on
+- After the CLI succeeds, or stops at exit 3 (company created, first upload not
+  finished), write the baseline member grants: `@all write` on
   each of `knowledge/*`, `projects/*`, `policies/*`, `skills/*` as four separate
   shared-folder prefix grants (`hq files share '<prefix>/*' --with @all
   --permission write --company {slug}`). Never a bucket-wide `*` grant. A
@@ -44,6 +50,8 @@ delegating cloud provisioning to the canonical CLI subcommand
   it for recursive baseline access. Members hold no implicit
   file access (only owner/admin bypass the ACL walk), so without these rows a
   member cannot push the knowledge they create or pull what teammates wrote.
+  Only write a grant for a folder that has no access rule yet, so running this
+  again never widens access an owner has narrowed.
   A failed grant is a warning with the exact re-run command, not a hard exit.
   Narrow it afterward with `/team-access` when a folder mixes shared and
   private material. `ontology/`, `signals/`, and `sources/` are never in the
@@ -52,7 +60,7 @@ delegating cloud provisioning to the canonical CLI subcommand
   capturing the structured result from the CLI plus the `membership_visible`
   flag from the self-check.
 - Exit codes: 0 success | 1 vault/auth | 2 invalid input | 3 sync failed
-  (entity provisioned) | 4 provisioned but membership self-check failed
+  (entity provisioned; run `/designate-team {slug}` again) | 4 provisioned but membership self-check failed
   (entity exists but operator can't see it — likely a userpool/token mismatch).
 
 ## Implementation
@@ -114,11 +122,11 @@ if [ "$cloud_count" != "1" ]; then
   exit 1
 fi
 
-# Graceful path: hq not on PATH. Surface the exact CLI command for the user.
+# Graceful path: hq not on PATH.
 if ! command -v hq >/dev/null 2>&1; then
   echo "Updated $company_yaml"
   echo "hq binary not found on PATH. After installing the HQ CLI, run:"
-  echo "  hq cloud provision company $slug"
+  echo "  /designate-team $slug"
   exit 0
 fi
 
@@ -133,7 +141,7 @@ if hq whoami >/dev/null 2>&1; then
   hq_whoami_line="$(hq whoami 2>/dev/null | head -1 || true)"
 fi
 echo "HQ environment for designation:"
-echo "  Operator:          ${hq_whoami_line:-<unknown — run \`hq auth login\`>}"
+echo "  Operator:          ${hq_whoami_line:-<unknown — run \`hq login\`>}"
 echo "  Vault API URL:     ${hq_vault_api_url_env:-<CLI default>}"
 echo "  Cognito domain:    ${hq_cognito_domain_env:-<CLI default>}"
 
@@ -224,17 +232,9 @@ printf '{"ts":"%s","company":"%s","company_yaml":"%s","cli":"hq cloud provision 
   "$(jq -Rn --arg v "$membership_visible" '$v')" \
   >> "$audit_log"
 
-if [ "$provision_status" -eq 3 ]; then
-  echo "PARTIAL: $slug entity provisioned but initial sync failed."
-  echo "  Cloud UID: $cloud_uid"
-  echo "  Bucket: $bucket_name"
-  echo "  HQ uploads the files by itself while it is running. To check:"
-  echo "  hq files browse companies/$slug/ --company $slug"
-  echo "  Nothing there after a few minutes? Run 'hq cloud provision company $slug' again."
-  exit 3
+if [ "$provision_status" -eq 0 ]; then
+  echo "Designated $slug for cloud sync."
 fi
-
-echo "Designated $slug for cloud sync."
 [ -n "$cloud_uid" ] && echo "Cloud UID: $cloud_uid"
 [ -n "$bucket_name" ] && echo "Bucket: $bucket_name"
 [ "$sync_ok" = "true" ] && echo "Initial sync: $files_uploaded files uploaded"
@@ -247,17 +247,42 @@ echo "Designated $slug for cloud sync."
 # per-folder on purpose: never a bucket-wide '*' grant. Use an explicit `/*`
 # shared glob for recursive access; a trailing `/` only authorizes creating one
 # direct child and locks that child to its creator after first upload.
-# Idempotent: re-granting an existing @all entry is a no-op on the server.
+# A repeated grant replaces the @all entry that is there, so a folder that
+# already has an access rule is left alone: an owner may have narrowed it.
+access_rule() { # for $prefix, written all three ways: prints set, none or unknown
+  local path exists rule="none"
+  for path in "$prefix/*" "$prefix/" "$prefix"; do
+    exists="$(hq files acl "$path" --company "$slug" --json 2>/dev/null | jq -r '.exists' 2>/dev/null || true)"
+    case "$exists" in
+      true) echo "set"; return 0 ;;
+      false) ;;
+      *) rule="unknown" ;;
+    esac
+  done
+  echo "$rule"
+}
 baseline_grant_failures=0
 for prefix in knowledge projects policies skills; do
-  if hq files share "$prefix/*" --with @all --permission write --company "$slug" >/dev/null 2>&1; then
+  rule="$(access_rule)"
+  if [ "$rule" = "set" ]; then
+    echo "Kept the access already set on $prefix"
+  elif [ "$rule" = "unknown" ]; then
+    echo "WARN: could not read the access set on $prefix, so nothing was changed there." >&2
+    baseline_grant_failures=$((baseline_grant_failures + 1))
+  elif hq files share "$prefix/*" --with @all --permission write --company "$slug" >/dev/null 2>&1; then
     echo "Baseline grant: @all write on $prefix/*"
   else
     echo "WARN: baseline grant failed for $prefix/* — re-run: hq files share '$prefix/*' --with @all --permission write --company $slug" >&2
     baseline_grant_failures=$((baseline_grant_failures + 1))
   fi
 done
-[ "$baseline_grant_failures" -eq 0 ] || echo "WARN: $baseline_grant_failures baseline grant(s) failed; members may be unable to sync until re-run." >&2
+[ "$baseline_grant_failures" -eq 0 ] || echo "WARN: $baseline_grant_failures baseline grant(s) failed; members may be unable to sync until you run /designate-team $slug again." >&2
+
+if [ "$provision_status" -eq 3 ]; then
+  echo "PARTIAL: $slug is in HQ Cloud, but its first upload did not finish."
+  echo "  Run /designate-team $slug again. It retries the upload and keeps access that is already set."
+  exit 3
+fi
 
 case "$membership_visible" in
   true)
@@ -267,7 +292,7 @@ case "$membership_visible" in
     echo "WARN: $slug provisioned but not visible via /membership/me." >&2
     echo "  This usually means the CLI authenticated against a different Cognito" >&2
     echo "  pool than the console. Check HQ_COGNITO_DOMAIN / HQ_VAULT_API_URL," >&2
-    echo "  refresh tokens with \`hq auth login\`, and re-run the self-check:" >&2
+    echo "  refresh tokens with \`hq login\`, and re-run the self-check:" >&2
     echo "    curl -H \"Authorization: Bearer \$(jq -r .accessToken ~/.hq/cognito-tokens.json)\" \\" >&2
     echo "      ${membership_check_url%/}/membership/me" >&2
     exit 4
