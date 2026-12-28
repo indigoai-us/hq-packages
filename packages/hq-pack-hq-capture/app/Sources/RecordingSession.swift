@@ -25,7 +25,7 @@ protocol SyncChecking: Sendable {
 /// the existing `hq sync` push and ACL rules carry it. The app cannot confirm a push on
 /// its own, so it reports `queued` when the HQ CLI is installed and `failed` when it is not.
 struct HQSyncCLIChecker: SyncChecking {
-    var candidates = ["/opt/homebrew/bin/hq", "/usr/local/bin/hq"]
+    var candidates = HQCLIRunner.installPaths
     func observe(vaultKey: String) async -> SyncObservation {
         candidates.contains { FileManager.default.isExecutableFile(atPath: $0) }
             ? .queued : .failed("hq-cli-unavailable")

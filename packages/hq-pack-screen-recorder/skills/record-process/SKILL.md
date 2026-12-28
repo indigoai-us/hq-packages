@@ -330,8 +330,12 @@ When the user agrees, upload the recording to the company vault:
 bash "$R" run sync-package "<package>"
 ```
 
-Exit 1 means try again later (for example, offline); exit 2 is an error to
-report.
+It can take 10 minutes or more, so run it in the background. It checks every
+file in the vault. Only exit 0 means the recording is there. Exit 4 means
+not every file is there yet and HQ goes on with it: that is no error, so say
+that and run the same command again later. Exit 1 means it was not uploaded: tell the user what the output
+says to do, then try again. Exit 2 is an error to report. The recording stays
+on this Mac in every case.
 
 ## Resume from a pasted prompt
 

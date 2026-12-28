@@ -604,7 +604,8 @@ source_guards() {
     echo "VaultSync.swift must use only the hq CLI and must not install or replace skills"; return 1
   fi
   if [ "$(grep -cE 'Process\(' "$app_src/VaultSync.swift")" -ne 1 ] \
-    || ! grep -qE 'candidates = \["/opt/homebrew/bin/hq", "/usr/local/bin/hq"\]' "$app_src/VaultSync.swift"; then
+    || ! grep -qxF '    static let installPaths = ["\(NSHomeDirectory())/.hq/bin/hq", "/opt/homebrew/bin/hq", "/usr/local/bin/hq", "\(NSHomeDirectory())/Library/Application Support/Indigo HQ/toolchain/npm-global/bin/hq"]' "$app_src/VaultSync.swift" \
+    || ! grep -qxF '    var candidates = installPaths' "$app_src/VaultSync.swift"; then
     echo "VaultSync.swift may start only the hq binary, from one place"; return 1
   fi
 }

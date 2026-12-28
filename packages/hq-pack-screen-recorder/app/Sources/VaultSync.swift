@@ -20,7 +20,9 @@ protocol HQCommandRunning: Sendable {
 
 /// Runs the installed `hq` binary directly, without a shell.
 struct HQCLIRunner: HQCommandRunning {
-    var candidates = ["/opt/homebrew/bin/hq", "/usr/local/bin/hq"]
+    /// Where the HQ CLI is installed. `~/.hq/bin/hq` is the copy HQ keeps up to date.
+    static let installPaths = ["\(NSHomeDirectory())/.hq/bin/hq", "/opt/homebrew/bin/hq", "/usr/local/bin/hq", "\(NSHomeDirectory())/Library/Application Support/Indigo HQ/toolchain/npm-global/bin/hq"]
+    var candidates = installPaths
 
     func run(_ arguments: [String]) async -> HQCommandResult? {
         guard let binary = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) })
@@ -63,6 +65,10 @@ enum VaultSyncFailure: Error, Equatable, Sendable {
     case networkLost
     case accessDenied(String)
     case partial(String)
+    /// Sync has the files and goes on with them by itself. Not an error.
+    case stillUploading(String)
+    /// `hq` would not upload, and says what to do.
+    case refused(String)
     case destinationMismatch(String)
     case stillRecording
     case localCopyExists
@@ -75,6 +81,8 @@ enum VaultSyncFailure: Error, Equatable, Sendable {
         case .networkLost: "offline"
         case .accessDenied(let why): "access-denied: \(why)"
         case .partial(let why): "partial: \(why)"
+        case .stillUploading: "still-uploading"
+        case .refused: "sync-refused"
         case .destinationMismatch(let why): "destination-mismatch: \(why)"
         case .stillRecording: "still-recording"
         case .localCopyExists: "local-copy-exists"
@@ -89,6 +97,8 @@ enum VaultSyncFailure: Error, Equatable, Sendable {
         case .networkLost: "Reconnect to the network, then retry."
         case .accessDenied: "Ask a company admin for vault access, then retry."
         case .partial: "Retry to upload the rest."
+        case .stillUploading(let how): "\(how) Run this again to check."
+        case .refused(let why): "\(why) Then retry."
         case .destinationMismatch: "Check the company and recordings folder, then retry."
         case .stillRecording: "Stop the recording, then retry."
         case .localCopyExists: "The package is already on this Mac. Open it there, or move it out of the recordings folder, then retry."
@@ -98,17 +108,23 @@ enum VaultSyncFailure: Error, Equatable, Sendable {
     /// Reads a failed `hq` command's output. Order matters: an expired session often surfaces as
     /// a 403 from the bucket, so login problems are checked before access problems.
     static func classify(_ result: HQCommandResult) -> VaultSyncFailure {
-        let text = (result.stdout + "\n" + result.stderr).lowercased()
+        // The sentence `hq` wrote, when there is one: its JSON also has counts that look like HTTP codes.
+        let event = VaultSyncWorkflow.lastEvent(result)
+        let said = event.flatMap(VaultSyncWorkflow.message)
+        let text = (said.map { "\($0) \(event?["errorClass"] as? String ?? "")" }
+            ?? result.stdout + "\n" + result.stderr).lowercased()
+        // Whole numbers only: a recording's name holds a time, such as 20261229-140155.
+        func hasCode(_ code: String) -> Bool { text.range(of: "\\b\(code)\\b", options: .regularExpression) != nil }
         let auth = ["not logged in", "hq login", "session expired", "token expired", "expiredtoken",
-                    "refresh token", "401", "unauthorized", "unauthenticated"]
+                    "refresh token", "unauthorized", "unauthenticated"]
         let network = ["enotfound", "econnrefused", "etimedout", "econnreset", "eai_again", "fetch failed",
                        "network", "offline", "socket hang up"]
-        let denied = ["403", "accessdenied", "access denied", "forbidden", "no-access", "not a member"]
-        if auth.contains(where: text.contains) { return .authExpired }
+        let denied = ["accessdenied", "access denied", "forbidden", "no-access", "not a member", "access_refused"]
+        if auth.contains(where: text.contains) || hasCode("401") { return .authExpired }
         if network.contains(where: text.contains) { return .networkLost }
-        if denied.contains(where: text.contains) { return .accessDenied("vault refused the request") }
+        if denied.contains(where: text.contains) || hasCode("403") { return .accessDenied("vault refused the request") }
         if text.contains("company slug"), text.contains("not found") { return .accessDenied("company not in this account") }
-        return .partial("hq exited \(result.exit)")
+        return .partial(said ?? "hq exited \(result.exit)")
     }
 }
 
@@ -174,7 +190,7 @@ struct VaultSyncReport: Codable, Equatable, Sendable {
         case .synced:
             "Synced to the company vault at \(destination). \(filesVerified) files, \(bytesVerified) bytes checked against this Mac. Storage only."
         case .pending:
-            "Not synced yet: the recording changed while it was uploading. The originals are still on this Mac. \(retry ?? "")"
+            "Not synced yet: \(failure ?? "sync has not finished"). The originals are still on this Mac. \(retry ?? "")"
         case .failedRetry:
             "Not fully synced (\(failure ?? "unknown")). The originals are still on this Mac. \(retry ?? "")"
         }
@@ -185,14 +201,22 @@ enum VaultSyncWorkflow {
     /// How many times a push is repeated when the package changes while it uploads.
     static let maxAttempts = 3
 
+    /// How long to wait for new sync when `hq` leaves the upload to it. `hq sync push` has the same limit.
+    struct BackgroundWait: Sendable {
+        var limit: Duration = .seconds(600)
+        var pause: Duration = .seconds(5)
+    }
+
     /// Pushes a saved package through `hq sync push`, then downloads every file back with
     /// `hq files cat` and compares it with the bytes hashed before the push. Records the result in
     /// `manifest.sync`, then pushes and checks that manifest too, so the vault copy ends up byte
     /// for byte the same as the package. If any file changes while it uploads, the push is
     /// repeated up to `maxAttempts` times, then the package is left `pending` rather than marked
-    /// synced. Never deletes or changes a local media, draft or export file.
+    /// synced. It is also left `pending` when sync needs longer than the time limit. Never deletes or
+    /// changes a local media, draft or export file.
     static func sync(package: URL, store: RecordingPackageStore,
-                     runner: any HQCommandRunning = HQCLIRunner()) async throws -> VaultSyncReport {
+                     runner: any HQCommandRunning = HQCLIRunner(),
+                     wait: BackgroundWait = .init()) async throws -> VaultSyncReport {
         let package = try store.root.contain(package)
         let manifest = try store.readManifest(in: package)
         guard manifest.state != .recording, manifest.state != .finalizing else { throw VaultSyncFailure.stillRecording }
@@ -215,13 +239,20 @@ enum VaultSyncWorkflow {
             report.filesVerified = 0
             report.bytesVerified = 0
             do {
-                try await push(destination: destination, company: company, hqRoot: hqRoot, runner: runner)
-                try await confirmDestination(destination, company: company, hqRoot: hqRoot, runner: runner)
+                let deadline = try await push(destination: destination, company: company, hqRoot: hqRoot, runner: runner)
+                    ? ContinuousClock.now + wait.limit : nil
+                try await whenUploaded(by: deadline, wait.pause, package: package, files: files) {
+                    try await confirmDestination(destination, company: company, hqRoot: hqRoot, runner: runner)
+                }
                 for file in files {
-                    try await verify(file, destination: destination, company: company, hqRoot: hqRoot, runner: runner)
+                    try await whenUploaded(by: deadline, wait.pause, package: package, files: files) {
+                        try await verify(file, destination: destination, company: company, hqRoot: hqRoot, runner: runner)
+                    }
                     report.filesVerified += 1
                     report.bytesVerified += file.bytes
                 }
+            } catch is PackageChanged {
+                continue
             } catch let failure as VaultSyncFailure {
                 return try failed(&report, failure, record: record)
             }
@@ -235,10 +266,15 @@ enum VaultSyncWorkflow {
             let final = try snapshot(package: package)
             let checked = Dictionary(uniqueKeysWithValues: files.map { ($0.path, $0.sha256) })
             do {
-                try await push(destination: destination, company: company, hqRoot: hqRoot, runner: runner)
+                let deadline = try await push(destination: destination, company: company, hqRoot: hqRoot, runner: runner)
+                    ? ContinuousClock.now + wait.limit : nil
                 for file in final where checked[file.path] != file.sha256 {
-                    try await verify(file, destination: destination, company: company, hqRoot: hqRoot, runner: runner)
+                    try await whenUploaded(by: deadline, wait.pause, package: package, files: final) {
+                        try await verify(file, destination: destination, company: company, hqRoot: hqRoot, runner: runner)
+                    }
                 }
+            } catch is PackageChanged {
+                continue
             } catch let failure as VaultSyncFailure {
                 return try failed(&report, failure, record: record)
             }
@@ -255,14 +291,39 @@ enum VaultSyncWorkflow {
         return report
     }
 
+    private struct PackageChanged: Error {}
+
+    /// Runs one check of the vault. With a deadline, new sync uploads in the background, so a file
+    /// that is not there yet is checked again until then. Every other failure ends it at once.
+    private static func whenUploaded(by deadline: ContinuousClock.Instant?, _ pause: Duration, package: URL,
+                                     files: [VaultSyncFile], _ check: () async throws -> Void) async throws {
+        while true {
+            do { return try await check() } catch VaultSyncFailure.partial(let why) {
+                guard let deadline else { throw VaultSyncFailure.partial(why) }
+                // The bytes this waits for never arrive once the file on this Mac has changed.
+                guard try snapshot(package: package) == files else { throw PackageChanged() }
+                guard ContinuousClock.now < deadline else {
+                    throw VaultSyncFailure.stillUploading("New sync goes on in the background. If this does not change, `hq sync-core status` shows why.")
+                }
+                try await Task.sleep(for: pause)
+            }
+        }
+    }
+
     private static func failed(_ report: inout VaultSyncReport, _ failure: VaultSyncFailure,
                                record: (RecordingManifest.Sync.State, String, String?) throws -> Void) throws -> VaultSyncReport {
         report.outcome = .failedRetry
         report.failure = failure.detail
         report.retry = failure.retryAdvice
+        var state = RecordingManifest.Sync.State.failedRetry
+        if case .stillUploading = failure {
+            report.outcome = .pending
+            report.failure = "not every file is in the vault"
+            state = .pending
+        }
         let checkedAt = SessionStatus.now()
         report.checkedAt = checkedAt
-        try record(.failedRetry, checkedAt, failure.detail)
+        try record(state, checkedAt, failure.detail)
         return report
     }
 
@@ -312,20 +373,30 @@ enum VaultSyncWorkflow {
         store.root.url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     }
 
+    /// Uploads the package folder. True when `hq` left the upload to new sync, which then has it.
     private static func push(destination: String, company: String, hqRoot: URL,
-                             runner: any HQCommandRunning) async throws {
+                             runner: any HQCommandRunning) async throws -> Bool {
         // `keep` never replaces a teammate's newer copy; a conflict is reported for retry instead.
         guard let result = await runner.run(["sync", "push", "--company", company, "--hq-root", hqRoot.path,
                                              "--on-conflict", "keep", "--json",
                                              "--message", "recording package \(destination)", destination])
         else { throw VaultSyncFailure.cliUnavailable }
+        let event = lastEvent(result)
+        let said = event.flatMap(message)
+        // On new sync, exit 4 means not finished yet and sync goes on, and 3 means `hq` did not upload.
+        if result.exit == 4 { throw VaultSyncFailure.stillUploading(said ?? "It goes on in the background.") }
+        if result.exit == 3 {
+            // An `hq` that cannot push a folder on new sync hands it over, and says how that went.
+            if ["started", "syncing", "synced-recently", "setting-up"].contains(event?["engineSync"] as? String) { return true }
+            throw VaultSyncFailure.refused(said ?? "Check in HQ that sync is on for \(company).")
+        }
         guard let complete = completeEvent(result) else { throw VaultSyncFailure.classify(result) }
         if complete["aborted"] as? Bool == true { throw VaultSyncFailure.partial("push aborted") }
         if let excluded = complete["filesExcludedByScope"] as? Int, excluded > 0 {
             throw VaultSyncFailure.accessDenied("\(excluded) files outside your vault scope")
         }
         if let conflicts = complete["conflictPaths"] as? [Any], !conflicts.isEmpty {
-            throw VaultSyncFailure.partial("\(conflicts.count) conflicts; run hq sync pull first")
+            throw VaultSyncFailure.partial(said ?? "\(conflicts.count) conflicts; run hq sync pull first")
         }
         if let stale = complete["filesRefusedStale"] as? Int, stale > 0 {
             throw VaultSyncFailure.partial("\(stale) files refused as stale")
@@ -334,14 +405,26 @@ enum VaultSyncWorkflow {
             throw VaultSyncFailure.partial("plan storage limit")
         }
         guard result.exit == 0 else { throw VaultSyncFailure.classify(result) }
+        return false
     }
 
     /// The last `{"type":"complete"}` JSON line `hq sync push --json` writes to stderr.
-    static func completeEvent(_ result: HQCommandResult) -> [String: Any]? {
+    static func completeEvent(_ result: HQCommandResult) -> [String: Any]? { lastEvent(result, types: ["complete"]) }
+
+    /// What an event says to the person, on one line and without the lines about the command itself.
+    static func message(_ event: [String: Any]) -> String? {
+        let lines = (event["message"] as? String ?? "").split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("`hq sync push` runs the old sync") && !$0.hasPrefix("To see what the new sync is doing") }
+        return lines.isEmpty ? nil : lines.map { $0.last!.isLetter || $0.last!.isNumber ? "\($0)." : $0 }.joined(separator: " ")
+    }
+
+    /// The last JSON line that ends a push: finished, refused or failed.
+    static func lastEvent(_ result: HQCommandResult, types: Set<String> = ["complete", "skipped", "fatal"]) -> [String: Any]? {
         for line in (result.stderr + "\n" + result.stdout).split(separator: "\n").reversed() {
             guard let data = line.trimmingCharacters(in: .whitespaces).data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  object["type"] as? String == "complete" else { continue }
+                  let type = object["type"] as? String, types.contains(type) else { continue }
             return object
         }
         return nil
@@ -696,7 +779,8 @@ enum SkillRegistrar {
 
 // MARK: - Command line
 
-/// `--sync-package <package>` pushes and verifies one package. Exit 0 synced, 1 retry, 2 error.
+/// `--sync-package <package>` pushes and verifies one package. Exit 0 synced, 1 retry, 2 error, 4 not in
+/// the vault yet: nothing is wrong, run it again later to check.
 /// `--check-access <companies/<co>/recordings/<name>.hqrec> --as <person> [--hq-root <path>]`. Exit 0 allowed, 3 denied, 2 other.
 /// `--retrieve-package <companies/<co>/recordings/<name>.hqrec> [--hq-root <path>]`. Exit 0 complete, 1 missing references or retry, 2 error.
 /// `--prepare-skill <package> --export exports/vNNN --skill <slug>` prints the source path and SHA-256.
@@ -739,7 +823,7 @@ enum VaultCLI {
                 let (package, store) = try open(path)
                 let report = try await VaultSyncWorkflow.sync(package: package, store: store, runner: runner)
                 say(report.statusLine)
-                return report.outcome == .synced ? 0 : 1
+                return switch report.outcome { case .synced: 0; case .pending: 4; case .failedRetry: 1 }
             }
             if let path = value(accessFlag) {
                 guard let person = value("--as"), let company = company(ofVaultPath: path) else {
