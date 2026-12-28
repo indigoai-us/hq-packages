@@ -96,7 +96,7 @@ enum VaultSyncFailure: Error, Equatable, Sendable {
         case .authExpired: "Run hq login, then retry."
         case .networkLost: "Reconnect to the network, then retry."
         case .accessDenied: "Ask a company admin for vault access, then retry."
-        case .partial: "Retry to upload the rest."
+        case .partial: "Retry once. If the answer is the same, fix the reason shown first. A file that sync does not take stays on this Mac only."
         case .stillUploading(let how): "\(how) Run this again to check."
         case .refused(let why): "\(why) Then retry."
         case .destinationMismatch: "Check the company and recordings folder, then retry."
@@ -402,7 +402,7 @@ enum VaultSyncWorkflow {
             throw VaultSyncFailure.partial("\(stale) files refused as stale")
         }
         if let limit = complete["planLimitRefused"], !(limit is NSNull), (limit as? Bool) != false {
-            throw VaultSyncFailure.partial("plan storage limit")
+            throw VaultSyncFailure.partial(said ?? "plan storage limit")
         }
         guard result.exit == 0 else { throw VaultSyncFailure.classify(result) }
         return false
