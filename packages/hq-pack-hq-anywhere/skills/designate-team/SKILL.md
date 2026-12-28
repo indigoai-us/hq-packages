@@ -228,7 +228,9 @@ if [ "$provision_status" -eq 3 ]; then
   echo "PARTIAL: $slug entity provisioned but initial sync failed."
   echo "  Cloud UID: $cloud_uid"
   echo "  Bucket: $bucket_name"
-  echo "  Re-run 'hq sync push companies/$slug --company $slug' to retry."
+  echo "  HQ uploads the files by itself while it is running. To check:"
+  echo "  hq files browse companies/$slug/ --company $slug"
+  echo "  Nothing there after a few minutes? Run 'hq cloud provision company $slug' again."
   exit 3
 fi
 
