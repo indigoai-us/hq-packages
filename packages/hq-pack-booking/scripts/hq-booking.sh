@@ -384,7 +384,7 @@ case "$cmd" in
     out="$ROOT/workspace/booking-builds/$CO"
     run_launcher deploy --company "$CO" --root "$ROOT" --file "$RESOLVED" --stage "$out/stage" \
       --build-meta "$out/build.json" --deploy-json "$BDIR/deploy.json" \
-      --scripts "$ROOT/.claude/skills/deploy/scripts" "${ARGS[@]+"${ARGS[@]}"}"
+      "${ARGS[@]+"${ARGS[@]}"}"
     ;;
   dev)
     ctx

@@ -1,0 +1,16 @@
+# References to hq-core scripts that tests/core-script-references.test.sh lets
+# stay. Format: <repo-relative file> <reference>. Justify every entry.
+
+# The test plants a legacy core/scripts/scan-packages.sh to prove apply.sh
+# runs `hq core scan-packages` and never the old shell script.
+packages/hq-pack-work-mesh/scripts/__tests__/apply-unload-listen.test.sh core/scripts/scan-packages.sh
+
+# A comment about the old July copy that install-isolated-bin.sh protects
+# against; nothing runs it.
+packages/hq-pack-work-mesh/scripts/lib/install-isolated-bin.sh core/scripts/work-mesh.sh
+
+# The booking test asserts its fake HQ tree has none of the retired /deploy
+# helpers, as on a fresh install.
+packages/hq-pack-booking/tests/launcher-flows.sh deploy-api-request.sh
+packages/hq-pack-booking/tests/launcher-flows.sh list-apps.sh
+packages/hq-pack-booking/tests/launcher-flows.sh site-events.sh

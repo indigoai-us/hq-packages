@@ -33,8 +33,8 @@ Unreleased, the sandbox prototype. Verified by the pack tests:
   database migrations, and sandbox calendar, video, email and DM providers.
 - `hq-booking.sh setup`, `build`, `deploy`, `dev`, `owner`, `agent` and
   `hosts`. The owner key goes to the vault and never appears in output,
-  booking.yaml or deploy.json. `deploy` follows the `/deploy` skill's request
-  sequence, tested against a fake hq-deploy API. `owner` and `agent` are
+  booking.yaml or deploy.json. `deploy` makes every hq-deploy call through
+  `hq deploy`, as the `/deploy` skill does, tested against a fake hq-deploy API. `owner` and `agent` are
   tested against a local dev instance, including an outside company's agent
   asking for time, the host approving, and a revoked key being refused.
 - Every new command refuses another company's files, folders, `--company`
