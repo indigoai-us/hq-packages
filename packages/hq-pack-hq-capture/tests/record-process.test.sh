@@ -435,6 +435,8 @@ check "run accepts a relative package and a -- mode" \
   "j[\"argv\"]==[\"--edit\", \"$real_pkg\", \"--in\", \"1.5\", \"--camera\", \"0.8,0.8,0.18\", \"--json\"]" "$out"
 out="$(run run sync-package "$pkg")"
 check "run sync-package passes the HQ root" 'j["argv"][0]=="--sync-package" and j["argv"][-2]=="--hq-root" and j["argv"][-1].endswith("/hq")' "$out"
+expect "both packs upload a recording the same way" \
+  "$(cmp "$here/../app/Sources/VaultSync.swift" "$here/../../hq-pack-screen-recorder/app/Sources/VaultSync.swift" && echo same)" "same"
 expect "run passes a refusal exit code through" "$(STUB_EXIT=1 code run export-sop "$pkg")" "1"
 expect "run passes a cancel exit code through" "$(STUB_EXIT=130 code run export-video "$pkg")" "130"
 expect "run exits 0 when the app succeeds" "$(code run frame "$pkg" --at 1 --out /tmp/x.png)" "0"

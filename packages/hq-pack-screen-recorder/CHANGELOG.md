@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `sync-package` works on a Mac that uses new sync. When `hq` leaves the upload to new
+  sync, it waits up to 10 minutes and checks every file in the vault, so the recording is
+  no longer marked as failed while it uploads. If it takes longer, it says that not
+  every file is in the vault yet and exits 4. When `hq` refuses, it shows the reason and what to do.
+- HQ Capture finds `hq` in `~/.hq/bin`, where HQ installs it now. It used to ask you to
+  install the HQ CLI there.
+- A recording made at a time such as 14:01:55 no longer turns a failed upload into "Run hq
+  login".
 - Two starts at the same moment open one app again on Ubuntu 26.04, and two builds at the
   same moment no longer build into the same app. The start and build locks used the `mkdir`
   command, and the uutils `mkdir` on Ubuntu 26.04 can tell two processes at once that each
